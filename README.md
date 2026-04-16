@@ -8,7 +8,7 @@ Incorporating Cycle Information for Immuno-oncology Compounds. The package provi
 To install this on R/Rstudio, simply install directly from github with the _devtools_ package.
 ```{r}
 library(devtools)
-install_github("cralo31/awblrm")
+install_github("statsPumpkin/awblrm")
 ```
 There are 2 main functions. One for recommending the next dose according to the current trial information, and the other for repeated random trial simulations for hypothetical scenarios.
 
