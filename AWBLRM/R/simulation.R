@@ -227,7 +227,8 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
   dose = true[1,]; true_prob = true[2,]
 
   # Administer the drug to the first cohort
-  new_cohort = generate(cohort, 3, dose[index], true_prob[index], K, cycle_prob, cycle_time, assessment, cumu_days = 0, dropout = dropout)
+  new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
+                        assessment, fixed = fixed,cumu_days = 0, dropout = dropout)
   full_tab = new_cohort$info; cumulate = new_cohort$cumu_days;
 
   # Deterministic dose-escalation until first DLT is witnessed.
@@ -240,8 +241,8 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
     # New cohort of patients comes into the study
     cohort = cohort + 1; index = ifelse(index == max(dose), max(dose), index + 1)
-    new_cohort = generate(cohort, 3, dose[index], true_prob[index], K, cycle_prob,
-                          cycle_time, assessment, cumu_days = cumulate, dropout = dropout)
+    new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
+                          assessment, fixed = fixed, cumu_days = cumulate, dropout = dropout)
     full_tab = rbind(full_tab, new_cohort$info)
     cumulate = new_cohort$cumu_days
 
@@ -283,8 +284,8 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
       # Administer recommended dose to next cohort
       cohort = cohort + 1
-      new_cohort = generate(cohort, size, new_dose, true_prob[new_dose], K,
-                            cycle_prob, cycle_time, assessment, cumu_days = cumulate, dropout = dropout)
+      new_cohort = generate(cohort, size, new_dose, true_prob[new_dose], K, cycle_prob, cycle_time,
+                            assessment, fixed = fixed, cumu_days = cumulate, dropout = dropout)
       full_tab = rbind(full_tab, new_cohort$info)
       cumulate = new_cohort$cumu_days
       full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = FALSE)
@@ -381,9 +382,8 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
 
   cohort = rep(cohort, size)
   y = rbinom(size, 1, prob) # True y, DLT or no DLT after administering dose
-  m = sum(y) # Number of DLTs given this dose
-  cycle = ifelse(y == 1, sample(1:K, m, replace = TRUE, prob = cycle_prob), -1) # True cycle when DLT happens
-  ttt = ifelse(y == 1, sample(1:cycle_time, m, replace = TRUE), -1) # True time-to-toxicity
+  cycle = ifelse(y == 1, sample(1:K, size, replace = TRUE, prob = cycle_prob), -1) # one draw per patient, kept only for DLTs
+  ttt = ifelse(y == 1, sample(1:cycle_time, size, replace = TRUE), -1) # True time-to-toxicity
   dose = rep(x, size) # Dose level for current cohort
   total = cycle_time * K
   rate = 0.15
@@ -407,11 +407,8 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
     tba = c(0, sample((cycle_time/2):cycle_time, size-1, replace = TRUE))
   }
 
-  # Time of patient entering study
-  time_arrival = numeric(size); time_arrival[1] = 0
-  for (i in 2:size) {
-    time_arrival[i] = time_arrival[i-1] + tba[i]
-  }
+  # Time of patient entering study (tba[1] = 0, so the first patient arrives at day 0)
+  time_arrival = cumsum(tba)
 
   # Calculate observed time during clinical assessement
   time_as = time_arrival[size] + assessment * cycle_time
