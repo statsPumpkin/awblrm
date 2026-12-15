@@ -1,21 +1,20 @@
 data {
-  int<lower=0> N;   // No. of observations
-  int<lower=0, upper=1> y[N];   // Binary outcome for DLT
-  real dose[N];   // Dose level assigned to patient 
-  real<lower=0, upper=1> W[N];   // Adaptive weight
+  int<lower=0> N;                              // number of patients
+  array[N] int<lower=0, upper=1> y;            // observed DLT (1) or not (0)
+  array[N] real dose;                          // dose level given
+  array[N] real<lower=0, upper=1> W;           // adaptive weight
 }
 
-parameters{
-  real<lower = 0> beta;   // slope of dose-toxicity curve
-  real alpha;   // intercept of dose-toxicity curve
+parameters {
+  real<lower=0> beta;                          // slope of the dose-toxicity curve
+  real alpha;                                  // intercept
 }
 
-model{
-  beta ~ normal(0,2);         // prior for slope 
-  alpha ~ normal(0,2);        // prior for alpha
-  
+model {
+  beta ~ normal(0, 2);                         // half-normal, because beta > 0
+  alpha ~ normal(0, 2);
+
   for (n in 1:N) {
-  y[n] ~ bernoulli(W[n] * (exp(beta * dose[n] + alpha) / (1 + exp(beta * dose[n] + alpha))));      // likelihood
+    y[n] ~ bernoulli(W[n] * inv_logit(alpha + beta * dose[n]));   // weighted likelihood
   }
-} 
-
+}
