@@ -224,7 +224,9 @@ decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_
   for (i in 1:length(all_dose)) {
     post_y = exp(beta * all_dose[i] + alpha) / (1 + exp(beta * all_dose[i] + alpha))
     od = mean(post_y > 0.33); od_prob = c(od_prob, od)
-    safe = mean(post_y > target); safety_prob = c(safety_prob, safe)
+
+    safe = mean(post_y > max(target));
+    safety_prob = c(safety_prob, safe)
   }
 
   # If the current dose is extremely toxic, de-escalate immediately and remove any dose levels equal to or higher.
