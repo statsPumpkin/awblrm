@@ -4,9 +4,26 @@
 \alias{parallel.trial}
 \title{Simulated Dose-finding Trial}
 \usage{
-parallel.trial(true, n, cores = 1, K, size, cycle_prob, cycle_time,
-  target, samples, assessment, fixed, mode, stopping, least, dropout,
-  od_control, mcmc_chains = 4, mcmc_samples = 3000)
+parallel.trial(
+  true,
+  n,
+  cores = 1,
+  K,
+  size,
+  cycle_prob,
+  cycle_time,
+  target,
+  samples,
+  assessment,
+  fixed,
+  mode,
+  stopping,
+  least,
+  dropout,
+  od_control,
+  mcmc_chains = 4,
+  mcmc_samples = 3000
+)
 }
 \arguments{
 \item{true}{Matrix; Pre-defined true dose-toxicity relationship. The input should be a 2-by-p matrix, with the 1st row being the

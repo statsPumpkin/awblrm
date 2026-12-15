@@ -4,9 +4,24 @@
 \alias{trial}
 \title{Simulated Dose-finding Trial}
 \usage{
-trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment,
-  fixed = TRUE, mode = 1, stopping = 1, least = 12, dropout,
-  od_control, mcmc_chains = 4, mcmc_samples = 3000)
+trial(
+  true,
+  K,
+  size,
+  cycle_prob,
+  cycle_time,
+  target,
+  samples,
+  assessment,
+  fixed = TRUE,
+  mode = 1,
+  stopping = 1,
+  least = 12,
+  dropout,
+  od_control,
+  mcmc_chains = 4,
+  mcmc_samples = 3000
+)
 }
 \arguments{
 \item{true}{Matrix; Pre-defined true dose-toxicity relationship. The input should be a 2-by-p matrix, with the 1st row being the

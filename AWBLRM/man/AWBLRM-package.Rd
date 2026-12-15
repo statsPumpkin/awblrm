@@ -6,8 +6,18 @@
 \alias{AWBLRM}
 \title{The 'AWBLRM' package.}
 \description{
-A DESCRIPTION OF THE PACKAGE
+Adaptive-weight Bayesian logistic regression model (AWBLRM) for dose
+escalation with late-onset toxicity.
 }
 \references{
-Stan Development Team (2018). RStan: the R interface to Stan. R package version 2.17.3. http://mc-stan.org
+Stan Development Team. RStan: the R interface to Stan. https://mc-stan.org
+}
+\author{
+\strong{Maintainer}: statsPumpkin \email{7322551+statsPumpkin@users.noreply.github.com}
+
+Authors:
+\itemize{
+  \item statsPumpkin \email{7322551+statsPumpkin@users.noreply.github.com}
+}
+
 }

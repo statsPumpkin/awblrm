@@ -4,9 +4,21 @@
 \alias{decision.dose}
 \title{Next Recommended Dose}
 \usage{
-decision.dose(dose_levels, max_cycle, cycle_time, mode, target, od_control,
-  cohort, dlt, dose, dlt_cycle, obs_time, mcmc_chains = 4,
-  mcmc_samples = 3000)
+decision.dose(
+  dose_levels,
+  max_cycle,
+  cycle_time,
+  mode,
+  target,
+  od_control,
+  cohort,
+  dlt,
+  dose,
+  dlt_cycle,
+  obs_time,
+  mcmc_chains = 4,
+  mcmc_samples = 3000
+)
 }
 \arguments{
 \item{dose_levels}{A vector of length d, where d is the number of dose levels considered.}

@@ -1,7 +1,3 @@
-library(rstan)
-rstan_options(auto_write = TRUE)
-mod = stan_model('model.stan', verbose = FALSE)
-
 #'Next Recommended Dose
 #'
 #'Function to determine the next recommended dose according to the input data.
@@ -160,12 +156,12 @@ run_stan2 = function(mat, warmup, iter, chains, cores, cont) {
 
   sink(tempfile())
   # Run the MCMC
-  fit = sampling(mod, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
+  fit = rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
                  cores = cores, verbose = FALSE, refresh = -1, control = list(adapt_delta = cont))
   sink(NULL)
 
   # Extract posterior samples
-  extract_fit = extract(fit)
+  extract_fit = rstan::extract(fit)
   alpha = extract_fit$alpha; beta = extract_fit$beta
 
   return(data.matrix(cbind(alpha, beta)))

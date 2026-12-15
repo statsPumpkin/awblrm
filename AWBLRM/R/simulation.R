@@ -1,15 +1,3 @@
-library(rstan)
-library(LaplacesDemon)
-library(DescTools)
-library(doParallel)
-library(foreach)
-
-#setwd("path/to/your/folder")
-
-rstan_options(auto_write = TRUE)
-options(mc.cores = parallel::detectCores())
-mod = stan_model('model.stan', verbose = FALSE)
-
 ##################################################################################################
 # Parallel computing for 1 trial of one model
 
@@ -152,7 +140,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
   cl = makeCluster(cores)
   registerDoParallel(cl)
   ptm = proc.time()
-  run = foreach (i = 1:n, .packages = c("rstan", "LaplacesDemon", "DescTools", "doParallel", "foreach"),
+  run = foreach (i = 1:n, .packages = "AWBLRM",
                  .errorhandling = 'remove') %dopar% {
                    trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
                          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples) }
@@ -160,7 +148,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
   stopCluster(cl)
   run[[n + 1]] = time[3]
 
-  result = mean.res(run, true, target)
+  result = mean_res(run, true, target)
   result$allocation = round(result$allocation, 4); result$summary = round(result$summary, 4)
 
   return(list(result = result, all_trials = run))
@@ -582,12 +570,12 @@ run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
 
   sink(tempfile())
   # Run the MCMC
-  fit = sampling(mod, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
+  fit = rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
                  cores = samp_cores, verbose = FALSE, refresh = -1, control = list(adapt_delta = cont))
   sink(NULL)
 
   # Extract posterior samples
-  extract_fit = extract(fit)
+  extract_fit = rstan::extract(fit)
   alpha = extract_fit$alpha; beta = extract_fit$beta
 
   return(data.matrix(cbind(alpha, beta)))
@@ -867,7 +855,7 @@ decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_
 ###############################################################################
 # Function to calculate the results of the simulated trials.
 
-mean.res = function(list, true, target_prob) {
+mean_res = function(list, true, target_prob) {
 
   if (length(target_prob) == 2) {
     target = true[1,which(true[2,] < max(target_prob) & true[2,] > min(target_prob))]
