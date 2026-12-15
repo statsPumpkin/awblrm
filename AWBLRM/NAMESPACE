@@ -7,6 +7,20 @@ export(run_stan2)
 export(trial)
 import(Rcpp)
 import(methods)
-import(rstantools)
-importFrom(rstan,sampling)
+importFrom(DescTools,Overlap)
+importFrom(RcppParallel,RcppParallelLibs)
+importFrom(doParallel,registerDoParallel)
+importFrom(foreach,
+  "%dopar%",
+  foreach
+)
+importFrom(parallel,
+  detectCores,
+  makeCluster,
+  stopCluster
+)
+importFrom(rstan,
+  extract,
+  sampling
+)
 useDynLib(AWBLRM, .registration = TRUE)
