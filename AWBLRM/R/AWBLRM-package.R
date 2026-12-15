@@ -1,17 +1,20 @@
 #' The 'AWBLRM' package.
-#' 
-#' @description A DESCRIPTION OF THE PACKAGE
-#' 
-#' @docType package
+#'
+#' @description Adaptive-weight Bayesian logistic regression model (AWBLRM) for dose
+#' escalation with late-onset toxicity.
+#'
 #' @name AWBLRM-package
 #' @aliases AWBLRM
 #' @useDynLib AWBLRM, .registration = TRUE
 #' @import methods
 #' @import Rcpp
-#' @import rstantools
-#' @importFrom rstan sampling
-#' 
-#' @references 
-#' Stan Development Team (2018). RStan: the R interface to Stan. R package version 2.17.3. http://mc-stan.org
-#' 
-NULL
+#' @importFrom rstan sampling extract
+#' @importFrom RcppParallel RcppParallelLibs
+#' @importFrom foreach foreach %dopar%
+#' @importFrom doParallel registerDoParallel
+#' @importFrom parallel makeCluster stopCluster detectCores
+#' @importFrom DescTools Overlap
+#'
+#' @references
+#' Stan Development Team. RStan: the R interface to Stan. https://mc-stan.org
+"_PACKAGE"

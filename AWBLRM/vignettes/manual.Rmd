@@ -1,6 +1,6 @@
 ---
 title: "Installation Manual"
-author: "Jack Yutong Li"
+author: "statsPumpkin"
 output:
   pdf_document: default
   html_document: default
