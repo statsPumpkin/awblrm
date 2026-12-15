@@ -16,8 +16,8 @@ rule_1 = function(all_dose, dose, current, target, alpha, beta, od_control, od_p
   levels = 1:length(all_dose)
   tested = ifelse(all_dose %in% dose, 1, 0)
 
-  # Calculate estimated toxicity probability given dose and beta
-  prob_hat = exp(beta * all_dose + alpha) / (1 + exp(beta * all_dose + alpha))
+  # Posterior mean of P(DLT) at each dose, averaged over draws
+  prob_hat = sapply(all_dose, function(d) mean(plogis(alpha + beta * d)))
 
   # Calculate distance between estimated and targeted probabilty
   dist = abs(prob_hat - rep(target, length(all_dose)))
@@ -245,21 +245,17 @@ decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_
     decision = list(dose_tab = all_dose[current], next_dose = all_dose[current])
   } else {
 
-    # Rule 3 (Interval based BLRM)
-    if (mode == 3) {
+    if (mode == 1) {
+      # Rule 1 uses all posterior draws
+      decision = rule_1(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
+    } else if (mode == 3) {
+      # Rule 3 (interval-based BLRM) uses all posterior draws
       decision = rule_3(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
     } else {
-
+      # Rules 2 and 4 work from a point estimate of the curve
       alpha = mean(alpha); beta = mean(beta)
-      # Rule 1
-      if (mode == 1) {
-        decision = rule_1(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-
-        # Rule 2
-      } else if (mode == 2) {
+      if (mode == 2) {
         decision = rule_2(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-
-        # Rule 4
       } else {
         decision = rule_4(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
       }

@@ -75,7 +75,7 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
     return(list(decision = decision$next_dose, information = round(vital, 4), d_hat = decision$d_hat))
 
   } else if (mode == 3) {  # mode 3
-    vital = rbind(decision$info[c(3,4), decision$safety])
+    vital = rbind(decision$info[c(3,4), ], decision$safety)
     rownames(vital) = c("Target Probability", "Prob Overdose", "Patient Protection")
     return(list(decision = decision$next_dose, information = round(vital, 4)))
 
