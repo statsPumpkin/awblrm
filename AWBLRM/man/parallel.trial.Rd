@@ -22,7 +22,8 @@ parallel.trial(
   dropout,
   od_control,
   mcmc_chains = 4,
-  mcmc_samples = 3000
+  mcmc_samples = 3000,
+  seed = NULL
 )
 }
 \arguments{
@@ -60,7 +61,7 @@ patients are enrolled and 9 patients have already been treated at the next recom
 
 \item{least}{Integer; Least amount of patients to enrolled if using the second stopping rule. Defaults to 12, directly impacts "stopping".}
 
-\item{dropout}{Boolean; TRUE if patient dropout time is assumened to follow an exponential distribution with a cumulative probability of 15% at the end
+\item{dropout}{Boolean; TRUE if patient dropout time is assumed to follow an exponential distribution with a cumulative probability of 15% at the end
 of the treatment window.}
 
 \item{od_control}{Double (0 - 1); Escalation with overdose control. Escalate to the next dose if the probability of overdosing does not exceed the
@@ -70,6 +71,8 @@ input probability. No overdose control if od_control is set to 1.}
 
 \item{mcmc_samples}{Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 samples.}
+
+\item{seed}{Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.}
 }
 \value{
 Returns a list with two sublist.
