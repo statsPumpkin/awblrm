@@ -242,7 +242,9 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
   # Basic initialization of parameters
   cohort = 1; index = 1 # dose index
   dose = true[1,]; true_prob = true[2,]
+
   stopped_early = FALSE
+  mcmc_diag = NULL
 
   # Administer the drug to the first cohort
   new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
@@ -277,6 +279,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
       # Run MCMC to obtain posterior samples of slope and intercept of dose toxicity curve
       fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
+      mcmc_diag = rbind(mcmc_diag, attr(fit, "diagnostics"))
 
       # Implement dose decision rule to find the next recommended dose
       curr_dose = full_tab[nrow(full_tab),]$dose;
@@ -317,6 +320,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
     final_MTD = -1
   } else if (sum(full_tab$obs_y) > 0) {
     fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
+    mcmc_diag = rbind(mcmc_diag, attr(fit, "diagnostics"))
     last_dose = full_tab$dose[nrow(full_tab)]
     final_MTD = decision_rule(dose, full_tab$dose, last_dose, target, fit[,1], fit[,2], mode, od_control)$next_dose
     # Need at least 9 patients at the selected dose; otherwise fall back to the last dose given
@@ -329,6 +333,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
   res = results(full_tab, true, final_MTD, target)
   res$data = full_tab
+  res$mcmc = mcmc_diag
   return(res)
 }
 
@@ -508,27 +513,35 @@ update = function(mat, cumulate, K, cycle_time, final) {
 #' @param iter Number of posterior samples to obtain.
 #' @param chains Number of chains to run.
 #' @param samp_cores Number of cores to perform sampling. Recommend to 1 if iter < 10000.
-#' @param cont Step size of the path search algorithm.
-#' @return The posterior samples of the slope and intercept.
+#' @param cont Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.
+#' @return Posterior draws of alpha and beta, with an attribute "diagnostics": divergent transitions,
+#'   transitions at maximum tree depth, worst R-hat, smallest bulk and tail ESS.
 #'
 
 run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
 
-  # Save into rstan required format
-  stan_dat = list(N = length(mat$y), y = mat$obs_y, dose = mat$dose, W = mat$weight)
+  stan_dat = list(N = nrow(mat), y = mat$obs_y, dose = mat$dose, W = mat$weight)
 
-  sink(tempfile())
-  # Run the MCMC
-  fit = rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
-                 cores = samp_cores, verbose = FALSE, refresh = -1, control = list(adapt_delta = cont))
-  sink(NULL)
+  # Silence sampler output; the diagnostics are recorded below instead
+  fit = suppressWarnings(
+    rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
+                    cores = samp_cores, refresh = 0, show_messages = FALSE,
+                    control = list(adapt_delta = cont))
+  )
 
-  # Extract posterior samples
-  extract_fit = rstan::extract(fit)
-  alpha = extract_fit$alpha; beta = extract_fit$beta
+  draws = rstan::extract(fit)
+  out = cbind(alpha = draws$alpha, beta = draws$beta)
 
-  return(data.matrix(cbind(alpha, beta)))
-
+  # Convergence diagnostics for this fit, attached to the draws
+  arr = as.array(fit, pars = c("alpha", "beta"))          # iterations x chains x parameters
+  attr(out, "diagnostics") = c(
+    divergent = rstan::get_num_divergent(fit),            # divergent transitions after warmup
+    treedepth = rstan::get_num_max_treedepth(fit),        # transitions that hit the maximum tree depth
+    rhat      = max(apply(arr, 3, rstan::Rhat)),          # worst R-hat across parameters
+    ess_bulk  = min(apply(arr, 3, rstan::ess_bulk)),      # smallest bulk ESS
+    ess_tail  = min(apply(arr, 3, rstan::ess_tail))       # smallest tail ESS
+  )
+  return(out)
 }
 
 ###############################################################################
@@ -563,7 +576,19 @@ mean_res = function(list, true, target_prob) {
                      "Patients enrolled", "Total DLTs", "Prop DLT", "Trial duration",
                      "Trials", "Computation time per trial")
 
-  return(list(allocation = allo, summary = summary))
+  # MCMC diagnostics across every Stan fit in every trial
+  diag = do.call(rbind, lapply(trials, function(x) x$mcmc))
+  mcmc = if (is.null(diag)) NULL else c(
+    "Stan fits"                  = nrow(diag),
+    "Fits with divergences"      = mean(diag[, "divergent"] > 0),
+    "Fits hitting max treedepth" = mean(diag[, "treedepth"] > 0),
+    "Fits with R-hat > 1.01"     = mean(diag[, "rhat"] > 1.01),
+    "Fits with ESS < 400"        = mean(pmin(diag[, "ess_bulk"], diag[, "ess_tail"]) < 400),
+    "Worst R-hat"                = max(diag[, "rhat"]),
+    "Smallest ESS"               = min(diag[, c("ess_bulk", "ess_tail")])
+  )
+
+  return(list(allocation = allo, summary = summary, mcmc = mcmc))
 }
 
 # Display version of the operating characteristics: proportions as percentages,
@@ -587,5 +612,13 @@ format_oc = function(oc) {
   s_fmt[names(s) == "Trials"] = format(s["Trials"])
   s_fmt = matrix(s_fmt, ncol = 1, dimnames = list(names(s), "Value"))
 
-  return(list(allocation = noquote(allo_fmt), summary = noquote(s_fmt)))
+  # MCMC diagnostics
+  m = oc$mcmc
+  m_fmt = NULL
+  if (!is.null(m)) {
+    m_fmt = c(format(m["Stan fits"]), pct(m[2:5]), sprintf("%.3f", m["Worst R-hat"]), sprintf("%.0f", m["Smallest ESS"]))
+    m_fmt = noquote(matrix(m_fmt, ncol = 1, dimnames = list(names(m), "Value")))
+  }
+
+  return(list(allocation = noquote(allo_fmt), summary = noquote(s_fmt), mcmc = m_fmt))
 }

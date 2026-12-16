@@ -17,10 +17,11 @@ run_stan(mat, warmup, iter, chains, samp_cores = 1, cont)
 
 \item{samp_cores}{Number of cores to perform sampling. Recommend to 1 if iter < 10000.}
 
-\item{cont}{Step size of the path search algorithm.}
+\item{cont}{Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.}
 }
 \value{
-The posterior samples of the slope and intercept.
+Posterior draws of alpha and beta, with an attribute "diagnostics": divergent transitions,
+  transitions at maximum tree depth, worst R-hat, smallest bulk and tail ESS.
 }
 \description{
 Bayesian Logistic Regression with Stan
