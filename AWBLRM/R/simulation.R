@@ -146,12 +146,12 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
                          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples) }
   time = proc.time() - ptm
   stopCluster(cl)
-  run[[n + 1]] = time[3]
+  run[[length(run) + 1]] = time[3]
 
   result = mean_res(run, true, target)
-  result$allocation = round(result$allocation, 4); result$summary = round(result$summary, 4)
 
-  return(list(result = result, all_trials = run))
+  # result: formatted for reading; result_raw: unrounded numbers for further calculation
+  return(list(result = format_oc(result), result_raw = result, all_trials = run))
 }
 
 ##################################################################################################
@@ -225,6 +225,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
   # Basic initialization of parameters
   cohort = 1; index = 1 # dose index
   dose = true[1,]; true_prob = true[2,]
+  stopped_early = FALSE
 
   # Administer the drug to the first cohort
   new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
@@ -260,9 +261,6 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
       # Run MCMC to obtain posterior samples of slope and intercept of dose toxicity curve
       fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
 
-      # Current allocation of patients at each different dose level
-      allocation = table(full_tab$dose)
-
       # Implement dose decision rule to find the next recommended dose
       curr_dose = full_tab[nrow(full_tab),]$dose;
       recommend = decision_rule(dose, full_tab$dose, curr_dose, target, fit[,1], fit[,2], mode, od_control)
@@ -270,16 +268,15 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
       # Stop current trial if starting dose level is too toxic.
       if (new_dose == -1) {
-        return(list(data = full_tab, new_dose = -1))
+        stopped_early = TRUE
+        break
       }
 
       # Additional stopping rule.
       # Default: stopping = 1, the if statements below will not be visited. Stopping rule purely based on exhausting the sample size.
       # stopping = 2: Stop the trial if "max" patients are at the current dose and the next recommended dose is the same as current dose.
-      if (stopping == 2 & length(full_tab$y) >= least) {
-        if (as.numeric(allocation[new_dose]) >= 9) {
-          break
-        }
+      if (stopping == 2 & nrow(full_tab) >= least & sum(full_tab$dose == new_dose) >= 9) {
+        break
       }
 
       # Administer recommended dose to next cohort
@@ -298,62 +295,65 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
     full_tab = update(full_tab, cumulate, K, cycle_time, final = TRUE)
   }
 
-  if (sum(full_tab$y) > 0) {
+  # Final MTD on complete data; -1 means no dose selected
+  if (stopped_early) {
+    final_MTD = -1
+  } else if (sum(full_tab$obs_y) > 0) {
     fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
-    allocation = table(full_tab$dose)
-    final_MTD = decision_rule(dose, full_tab$dose, full_tab[nrow(full_tab),]$dose, target, fit[,1], fit[,2], mode, od_control)
-    if (allocation[as.numeric(final_MTD$next_dose)] < 9) {
-      final_MTD$next_dose = full_tab[nrow(full_tab), 3]
+    last_dose = full_tab$dose[nrow(full_tab)]
+    final_MTD = decision_rule(dose, full_tab$dose, last_dose, target, fit[,1], fit[,2], mode, od_control)$next_dose
+    # Need at least 9 patients at the selected dose; otherwise fall back to the last dose given
+    if (final_MTD != -1 && sum(full_tab$dose == final_MTD) < 9) {
+      final_MTD = last_dose
     }
   } else {
-    final_MTD = max(full_tab$dose)
+    final_MTD = max(full_tab$dose)   # no DLTs observed at all: highest dose given
   }
 
-  ### Report Results
   res = results(full_tab, true, final_MTD, target)
-
-  # Merge all results into one list
-  final_res = res
-  final_res$data = full_tab
-
-  return(final_res)
+  res$data = full_tab
+  return(res)
 }
 
 ##########################################################################
 ### Report the results of the simulation
-# Parameters:
-# tab: Generated data table.
-# true: True dose probability relationship
+# Target toxicity interval used to score operating characteristics:
+# the target interval for interval-based rules (modes 3, 4), otherwise [0.16, 0.33)
+mtd_interval = function(target) {
+  if (length(target) == 2) sort(target) else c(0.16, 0.33)
+}
 
 results = function(tab, true, final_MTD, target) {
 
-  low_dose = true[1, which(true[2,] < 0.16)]
-  MTD_dose = true[1, which(true[2,] >= 0.16 & true[2,] < 0.33)]
-  high_dose = true[1, which(true[2,] > 0.33)]
+  doses = true[1,]; p_true = true[2,]
+  band = mtd_interval(target)
 
-  # Basic summary statistics of results
-  num_patients = nrow(tab)
-  num_dose = table(factor(tab$dose, levels = 1:ncol(true)))
-  prop_dose = prop.table(num_dose)
-  num_dlt_dose = table(factor(tab$dose, levels = 1:ncol(true)), tab$y)[,2]
+  # Each dose's category by its TRUE DLT rate: under [0, lower), target [lower, upper), over [upper, 1]
+  category = ifelse(p_true < band[1], "under", ifelse(p_true < band[2], "target", "over"))
+
+  # Patients and observed DLTs per dose (after complete follow-up)
+  num_dose = sapply(doses, function(d) sum(tab$dose == d))
+  num_dlt_dose = sapply(doses, function(d) sum(tab$obs_y[tab$dose == d]))
+  prop_dose = num_dose / sum(num_dose)
   prop_dlt_dose = ifelse(num_dose > 0, num_dlt_dose / num_dose, 0)
   dose_tab = rbind(num_dose, prop_dose, num_dlt_dose, prop_dlt_dose)
+  colnames(dose_tab) = doses
 
-  # Duration of trial
-  duration = tail(tab$cumu_arrival, n=1) + tail(tab$obs_time, n=1)
+  num_patients = nrow(tab)
+  total_dlt = sum(tab$obs_y)
+  prop_dlt = total_dlt / num_patients
+  duration = max(tab$cumu_arrival + tab$obs_time)   # when the last patient's follow-up ends
 
-  # Number of total DLT's
-  total_dlt = sum(tab$y); prop_dlt = total_dlt / num_patients
+  # Share of patients treated at under / target / over doses
+  prop_low = sum(prop_dose[category == "under"])
+  prop_MTD = sum(prop_dose[category == "target"])
+  prop_high = sum(prop_dose[category == "over"])
 
-  # Proportion of patients treated at different dose category(low, MTD, toxic)
-  prop_low = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% low_dose])
-  prop_MTD = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% MTD_dose])
-  prop_high = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% high_dose])
+  # Selection outcome, judged by the TRUE DLT rate of the selected dose
+  selection = if (final_MTD == -1) "none" else category[doses == final_MTD]
 
-  final_MTD = ifelse(sum(tab$y >0), as.numeric(final_MTD$next_dose), final_MTD)
-
-  info = cbind(num_patients, total_dlt, prop_dlt, duration, prop_low, prop_MTD, prop_high, final_MTD)
-
+  info = data.frame(num_patients, total_dlt, prop_dlt, duration, prop_low, prop_MTD, prop_high,
+                    final_MTD, selection)
   return(list(table = dose_tab, info = info))
 }
 
@@ -519,56 +519,56 @@ run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
 
 mean_res = function(list, true, target_prob) {
 
-  if (length(target_prob) == 2) {
-    target = true[1,which(true[2,] < max(target_prob) & true[2,] > min(target_prob))]
-  } else {
-    target = true[1,which(true[2,] < 0.33 & true[2,] > 0.2)]
-  }
+  time = list[[length(list)]]               # parallel.trial() appends the total run time last
+  trials = list[-length(list)]
+  n = length(trials)
 
-  # Dummy variable to store list
-  temp = list
+  info = do.call(rbind, lapply(trials, function(x) x$info))
 
-  # Computation time of trial
-  time = temp[[length(temp)]] / (length(temp) - 1)
+  # Per-dose operating characteristics, averaged over ALL trials
+  allo = Reduce(`+`, lapply(trials, function(x) x$table)) / n
+  allo["prop_dlt_dose", ] = ifelse(allo["num_dose", ] > 0, allo["num_dlt_dose", ] / allo["num_dose", ], 0)  # pooled DLT rate
+  allo = rbind(true[2, ],
+               sapply(true[1, ], function(d) mean(info$final_MTD == d)),
+               allo)
+  rownames(allo) = c("True DLT rate", "Prop Selected as MTD", "Num Patients Treated",
+                     "Prop Patients Treated", "Number of DLTs", "Prop of DLTs")
 
-  # Number of no selection
-  no.select = length(Filter(function(x) {length(x) == 2}, temp)) / (length(temp) - 1)
+  # Every trial counts in every denominator; the four selection outcomes sum to 1
+  p_sel = as.numeric(table(factor(info$selection, levels = c("target", "over", "under", "none")))) / n
 
-  # All simulation trials that did not end pre-maturely
-  full = Filter(function(x) {length(x) == 3 | length(x) == 1}, temp)
+  summary = c(p_sel,
+              mean(info$prop_low), mean(info$prop_MTD), mean(info$prop_high),
+              mean(info$num_patients), mean(info$total_dlt), mean(info$prop_dlt), mean(info$duration),
+              n, time / n)
+  names(summary) = c("P(Select target)", "P(Select over)", "P(Select under)", "P(No selection)",
+                     "Allo under", "Allo target", "Allo over",
+                     "Patients enrolled", "Total DLTs", "Prop DLT", "Trial duration",
+                     "Trials", "Computation time per trial")
 
-  allo = full[[1]]$table
-  for (i in 2:(length(full)-1)) {
-    allo = allo + full[[i]]$table
-  }
+  return(list(allocation = allo, summary = summary))
+}
 
-  sum = full[[1]]$info
-  for (i in 2:(length(full)-1)) {
-    sum = sum + full[[i]]$info
-  }
-  prob_right_MTD = 0
-  prob_over_MTD = 0
-  prob_under_MTD = 0
-  for (i in 1:(length(full)-1)) {
-    if (full[[i]]$info[8] < target) {
-      prob_under_MTD = prob_under_MTD + 1
-    } else if (full[[i]]$info[8] > target) {
-      prob_over_MTD = prob_over_MTD + 1
-    } else {
-      prob_right_MTD = prob_right_MTD + 1
-    }
-  }
-  sum = cbind(sum, prob_right_MTD, prob_over_MTD, prob_under_MTD)
-  mean_allo = allo / (length(full) - 1)
-  mean_info = sum / (length(full)-1)
-  prob_true_mtd = mean_info[,9] - no.select
-  mean_info = cbind(mean_info, no.select, prob_true_mtd, time)
-  rownames(mean_info) = NULL
-  info = mean_info[,c(13, 10, 11, 12, 8, 5, 6, 7, 2, 3, 1, 4, 14)]
-  names(info) = c("P(Choose True MTD)", "P(Choose Over MTD)", "P(Choose Under MTD)", "P(No Selection)",
-                  "Mean Final Dose", "Allo Under MTD", "Allo True MTD","Allo Over MTD", "Total DLT",
-                  "Prop DLT", "Patients Enrolled" ,"Trial Duration", "Computation Time")
-  rownames(mean_allo) = c("Num Patients Treated", "Prop Patients Treated", "Number of DLTs", "Prop of DLTs")
+# Display version of the operating characteristics: proportions as percentages,
+# everything else to 1 decimals. Returns text for reading; keep the numeric version for calculations.
+format_oc = function(oc) {
 
-  return(list(allocation = mean_allo, summary = info))
+  pct = function(x) sprintf("%.1f%%", 100 * x)
+  dec = function(x) sprintf("%.1f", x)
+
+  # Per-dose table
+  allo = oc$allocation
+  pct_rows = c("True DLT rate", "Prop Selected as MTD", "Prop Patients Treated", "Prop of DLTs")
+  allo_fmt = matrix(dec(allo), nrow = nrow(allo), dimnames = dimnames(allo))
+  allo_fmt[pct_rows, ] = pct(allo[pct_rows, ])
+
+  # Summary
+  s = oc$summary
+  pct_items = c("P(Select target)", "P(Select over)", "P(Select under)", "P(No selection)",
+                "Allo under", "Allo target", "Allo over", "Prop DLT")
+  s_fmt = ifelse(names(s) %in% pct_items, pct(s), dec(s))
+  s_fmt[names(s) == "Trials"] = format(s["Trials"])
+  s_fmt = matrix(s_fmt, ncol = 1, dimnames = list(names(s), "Value"))
+
+  return(list(allocation = noquote(allo_fmt), summary = noquote(s_fmt)))
 }
