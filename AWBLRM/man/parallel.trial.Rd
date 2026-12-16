@@ -23,6 +23,7 @@ parallel.trial(
   od_control,
   mcmc_chains = 4,
   mcmc_samples = 3000,
+  min_n_mtd = 6,
   seed = NULL
 )
 }
@@ -71,6 +72,8 @@ input probability. No overdose control if od_control is set to 1.}
 
 \item{mcmc_samples}{Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 samples.}
+
+\item{min_n_mtd}{Minimum number of patients treated at a dose for it to be declared the MTD (default 6).}
 
 \item{seed}{Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.}
 }

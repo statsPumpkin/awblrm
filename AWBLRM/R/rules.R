@@ -218,6 +218,10 @@ rule_4 = function(all_dose, dose, current, target, alpha, beta, od_control, od_p
 
 decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_control) {
 
+  # If the current dose has already been eliminated (e.g. the trial stopped right after the last
+  # cohort's dose was found too toxic), decide from the highest dose still in play
+  current = min(current, max(all_dose))
+
   # od_prob: calculates the posterior probability of the probability of toxicity falling above 33%
   # safety_prob: calculates the posterior probability of the probability of toxicity falling above target MTD
   safety_prob = c(); od_prob = c()
