@@ -48,7 +48,7 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
                          mcmc_chains = 4, mcmc_samples = 3000) {
 
   # Calculate weight of each observation according to observed information
-  weight = find_weight2(length(cohort), dlt, obs_time, cycle_time, max_cycle, dlt_cycle)
+  weight = find_weight(obs_DLT = dlt == 1, obs_time = obs_time, cycle_time = cycle_time, K = max_cycle, cycle = dlt_cycle)
 
   # Combine information into a matrix
   mat = data.frame(cbind(cohort, dlt, dose, dlt_cycle, obs_time, weight))
@@ -84,54 +84,6 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
     rownames(vital) = c("Prob DLT", "Proportion of Overlap", "Prob Overdose", "Patient Protection")
     return(list(decision = decision$next_dose, information = round(vital, 4)))
   }
-}
-
-############################################################################
-# Weight function
-
-find_weight2 = function(size, obs_DLT, obs_time, cycle_time, K, cycle) {
-
-  # Linear Weight (1 if DLT==1 OR actual observation time reaches the full assessment time)
-  Gt = numeric(size)
-  for (i in 1:size) {
-    if (obs_DLT[i] || (obs_time[i] %% cycle_time == 0)) {
-      Gt[i] = 1
-    } else {
-      Gt[i] = (obs_time[i] %% cycle_time) / cycle_time
-    }
-  }
-
-  # Update cycle information
-  alpha = rep(1, K) # Prior for dirichlet distribution (assume all a's are 1)
-
-  # Update posterior distribution of P given observed cycle information
-  for (i in 1:size) {
-    if (obs_DLT[i] & cycle[i] >= 1) {
-      alpha[cycle[i]] = alpha[cycle[i]] + 1
-    }
-  }
-  p_hat = alpha / (sum(alpha))  # Posterior mean of P|Z (Updated probaility of cycle information)
-
-  cyc_assess = ceiling(obs_time / cycle_time)
-  # Combine P_hat and G(t) to calculate the final adaptive cycle weight of the observed data
-  weight = numeric(size)
-  for (i in 1:size) {
-
-    # Weight is equal to 1 if DLT is observed during assessment window, else the weight is calculated linearly
-    if (obs_DLT[i] == 1) {
-      weight[i] = 1
-      next
-    }
-    if (cyc_assess[i] > 1) {
-      for (j in 1:(cyc_assess[i]-1)) {
-        weight[i] = weight[i] + p_hat[j]
-      }
-    }
-    weight[i] = weight[i] + p_hat[cyc_assess[i]] * Gt[i]
-  }
-  info = cbind(Gt, weight)
-
-  return(info)
 }
 
 ###############################################################################################

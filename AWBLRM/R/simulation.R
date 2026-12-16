@@ -248,7 +248,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
     # Continously update previous cohorts' information as new patients are enrolled
     if (nrow(full_tab) > size) {
-      full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = FALSE)
+      full_tab = update(full_tab, cumulate, K, cycle_time, final = FALSE)
     }
   }
 
@@ -288,14 +288,14 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
                             assessment, fixed = fixed, cumu_days = cumulate, dropout = dropout)
       full_tab = rbind(full_tab, new_cohort$info)
       cumulate = new_cohort$cumu_days
-      full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = FALSE)
+      full_tab = update(full_tab, cumulate, K, cycle_time, final = FALSE)
 
     }
   }
 
   # Update final cohort if assessment is not at the end of cycle
   if (K != assessment) {
-    full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = TRUE)
+    full_tab = update(full_tab, cumulate, K, cycle_time, final = TRUE)
   }
 
   if (sum(full_tab$y) > 0) {
@@ -435,12 +435,10 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
   obs_DLT = (y == 1) & ((toxic_time - time_arrival) <= obs_time)
 
   # Cycle of patient at assessment time
-  cyc_assess = ceiling(obs_time / cycle_time)
+  cyc_assess = pmax(1, ceiling(obs_time / cycle_time))
 
   # Calculate weight using the weight function
-  weight_info = find_weight(size = size, obs_DLT = obs_DLT, obs_time = obs_time, cycle_time = cycle_time,
-                       K = K, cycle = cycle, y = y, toxic_time = toxic_time, time_arrival = time_arrival,
-                       cyc_assess = cyc_assess)
+  weight_info = find_weight(obs_DLT = obs_DLT, obs_time = obs_time, cycle_time = cycle_time, K = K, cycle = cycle)
 
   obs_y = as.numeric(obs_DLT)
 
@@ -456,7 +454,7 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
 
 # Function to update observed time and weight after inclusion of new cohorts
 
-update = function(mat, cohort, cumulate, K, cycle_time, final) {
+update = function(mat, cumulate, K, cycle_time, final) {
 
   window = K * cycle_time
 
@@ -474,36 +472,11 @@ update = function(mat, cohort, cumulate, K, cycle_time, final) {
   # DLTs observed by now. Update these before the weights so the Dirichlet uses them.
   mat$obs_y = as.numeric(mat$y == 1 & (mat$toxic_time - mat$time_arrival) <= mat$obs_time)
 
-  weight_info = find_weight(size = nrow(mat), obs_DLT = mat$obs_y == 1, obs_time = mat$obs_time,
-                            cycle_time = cycle_time, K = K, cycle = mat$cycle, y = mat$y,
-                            toxic_time = mat$toxic_time, time_arrival = mat$time_arrival,
-                            cyc_assess = mat$cyc_assess)
+  weight_info = find_weight(obs_DLT = mat$obs_y == 1, obs_time = mat$obs_time,
+                            cycle_time = cycle_time, K = K, cycle = mat$cycle)
   mat[, c("Gt", "weight")] = weight_info
 
   return(mat)
-}
-#############################
-
-# The weight function
-find_weight = function(size, obs_DLT, obs_time, cycle_time, K, cycle, y, toxic_time, time_arrival, cyc_assess) {
-
-  cyc_assess = pmax(1, cyc_assess)   # zero follow-up = start of cycle 1
-
-  # G(t): fraction of the current cycle completed
-  Gt = (obs_time - (cyc_assess - 1) * cycle_time) / cycle_time
-  Gt[obs_DLT] = 1
-
-  # Dirichlet(1, ..., 1) prior on which cycle a DLT occurs in, updated with the cycles of observed DLTs
-  alpha = rep(1, K) + tabulate(cycle[obs_DLT], nbins = K)
-  p_hat = alpha / sum(alpha)         # posterior mean of the cycle probabilities
-
-  # Adaptive weight = P(DLT would have shown by now | it will occur)
-  #                 = completed cycles in full + current cycle in proportion to time completed
-  cum_p = c(0, cumsum(p_hat))        # cum_p[k] = total probability of cycles before cycle k
-  weight = cum_p[cyc_assess] + p_hat[cyc_assess] * Gt
-  weight[obs_DLT] = 1                # an observed DLT counts fully
-
-  return(cbind(Gt, weight))
 }
 
 ###############################################################################################
