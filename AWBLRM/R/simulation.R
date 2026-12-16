@@ -432,7 +432,7 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
   cumu_days = cumu_days + time_arrival[size] + cycle_time * assessment
 
   # Indicator if DLT has been observed at time of assessment
-  obs_DLT = (y == 1) & ((toxic_time - time_arrival) < obs_time)
+  obs_DLT = (y == 1) & ((toxic_time - time_arrival) <= obs_time)
 
   # Cycle of patient at assessment time
   cyc_assess = ceiling(obs_time / cycle_time)
@@ -442,7 +442,7 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
                        K = K, cycle = cycle, y = y, toxic_time = toxic_time, time_arrival = time_arrival,
                        cyc_assess = cyc_assess)
 
-  obs_y = ifelse(weight_info[,2] == 1 & y == 1, 1, 0)
+  obs_y = as.numeric(obs_DLT)
 
   # Complete information matrix
   mat = data.frame(cbind(cohort, y, dose, cycle, time_arrival, cumu_arrival, ttt, toxic_time,
@@ -458,91 +458,53 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
 
 update = function(mat, cohort, cumulate, K, cycle_time, final) {
 
-  # Update all cohorts excluding the lastest one
-  if (!final) {
-    # Update observed time
-    prev = mat[which(mat$cohort != cohort),]  # Extract table of previous cohort
-    prev$obs_time = ifelse(prev$drop == 1, prev$drop_time ,cumulate - prev$cumu_arrival)
-    prev[which(prev$obs_time > (K * cycle_time)),9] = cycle_time * K
+  window = K * cycle_time
 
-    # Update cycle at assessment and corresponding weight
-    prev$cyc_assess = ceiling(prev$obs_time / cycle_time)
-    temp = rbind(prev, mat[which(mat$cohort == cohort),])
-    weight_info = find_weight(size = nrow(temp), temp$obs_y == 1, obs_time = temp$obs_time, cycle_time = cycle_time, K = K,
-                              cycle = temp$cycle, y = temp$y, toxic_time = temp$toxic_time, time_arrival = temp$time_arrival,
-                              cyc_assess = temp$cyc_assess)
-    temp$obs_y = ifelse(temp$toxic_time > temp$obs_time + temp$time_arrival, temp$obs_y, temp$y)
-    temp[,11:12] = weight_info
-
-    # Merge back together
-    new_mat = temp
-
-  # Update only the last cohort
+  # Follow-up at this point in calendar time
+  if (final) {
+    # Final analysis: everyone is followed to the end of the DLT window, or to dropout
+    # (drop_time equals the window length for patients who never drop out)
+    mat$obs_time = mat$drop_time
   } else {
-    last = mat[which(mat$cyc_assess != K),]
-    last$obs_time = last$drop_time
-    last$cyc_assess = ceiling(last$obs_time / cycle_time)
-    weight_info = find_weight(size = nrow(last), last$obs_y == 1, obs_time = last$obs_time, cycle_time = cycle_time, K = K,
-                              cycle = last$cycle, y = last$y, toxic_time = last$toxic_time, time_arrival = last$time_arrival,
-                              cyc_assess = last$cyc_assess)
-    last$obs_y = ifelse(last$toxic_time > last$obs_time + last$time_arrival, last$obs_y, last$y)
-    last[,11:12] = weight_info
-
-    # Merge back together
-    new_mat = rbind(mat[which(mat$cyc_assess == K),], last)
+    # Interim: time since arrival, capped at the window and at dropout, but only once dropout has happened
+    mat$obs_time = pmin(cumulate - mat$cumu_arrival, mat$drop_time, window)
   }
+  mat$cyc_assess = pmax(1, ceiling(mat$obs_time / cycle_time))
 
-  return(new_mat)
+  # DLTs observed by now. Update these before the weights so the Dirichlet uses them.
+  mat$obs_y = as.numeric(mat$y == 1 & (mat$toxic_time - mat$time_arrival) <= mat$obs_time)
+
+  weight_info = find_weight(size = nrow(mat), obs_DLT = mat$obs_y == 1, obs_time = mat$obs_time,
+                            cycle_time = cycle_time, K = K, cycle = mat$cycle, y = mat$y,
+                            toxic_time = mat$toxic_time, time_arrival = mat$time_arrival,
+                            cyc_assess = mat$cyc_assess)
+  mat[, c("Gt", "weight")] = weight_info
+
+  return(mat)
 }
-
 #############################
 
 # The weight function
-
 find_weight = function(size, obs_DLT, obs_time, cycle_time, K, cycle, y, toxic_time, time_arrival, cyc_assess) {
 
-  # Linear Weight (1 if DLT==1 OR actual observation time reaches the full assessment time)
-  Gt = numeric(size)
-  for (i in 1:size) {
-    if (obs_DLT[i] || (obs_time[i] %% cycle_time == 0)) {
-      Gt[i] = 1
-    } else {
-      Gt[i] = (obs_time[i] %% cycle_time) / cycle_time
-    }
-  }
+  cyc_assess = pmax(1, cyc_assess)   # zero follow-up = start of cycle 1
 
-  # Update cycle information
-  alpha = rep(1, K) # Prior for dirichlet distribution (assume all a's are 1)
+  # G(t): fraction of the current cycle completed
+  Gt = (obs_time - (cyc_assess - 1) * cycle_time) / cycle_time
+  Gt[obs_DLT] = 1
 
-  # Update posterior distribution of P given observed cycle information
-  for (i in 1:size) {
-    if (obs_DLT[i] & cycle[i] >= 1) {
-      alpha[cycle[i]] = alpha[cycle[i]] + 1
-    }
-  }
-  p_hat = alpha / (sum(alpha))  # Posterior mean of P|Z (Updated probaility of cycle information)
+  # Dirichlet(1, ..., 1) prior on which cycle a DLT occurs in, updated with the cycles of observed DLTs
+  alpha = rep(1, K) + tabulate(cycle[obs_DLT], nbins = K)
+  p_hat = alpha / sum(alpha)         # posterior mean of the cycle probabilities
 
-  # Combine P_hat and G(t) to calculate the final adaptive cycle weight of the observed data
-  weight = numeric(size)
-  for (i in 1:size) {
+  # Adaptive weight = P(DLT would have shown by now | it will occur)
+  #                 = completed cycles in full + current cycle in proportion to time completed
+  cum_p = c(0, cumsum(p_hat))        # cum_p[k] = total probability of cycles before cycle k
+  weight = cum_p[cyc_assess] + p_hat[cyc_assess] * Gt
+  weight[obs_DLT] = 1                # an observed DLT counts fully
 
-    # Weight is equal to 1 if DLT is observed during assessment window, else the weight is calculated linearly
-    if (y[i] == 1 & toxic_time[i] < (time_arrival[i] + obs_time[i])) {
-      weight[i] = 1
-      next
-    }
-    if (cyc_assess[i] > 1) {
-      for (j in 1:(cyc_assess[i]-1)) {
-        weight[i] = weight[i] + p_hat[j]
-      }
-    }
-    weight[i] = weight[i] + p_hat[cyc_assess[i]] * Gt[i]
-  }
-  info = cbind(Gt, weight)
-
-  return(info)
+  return(cbind(Gt, weight))
 }
-
 
 ###############################################################################################
 ### Part 2: Run MCMC via rStan
