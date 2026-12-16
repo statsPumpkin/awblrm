@@ -96,18 +96,20 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
 
 ###############################################################################################
 ### Part 2: Run MCMC via rStan
-### model.stan saved in a seperate file
-
-#' Bayesian Logistic Regression with Stan
+#' Bayesian logistic regression with Stan, for live trial data
+#'
+#' Wrapper around \code{run_stan} for the live dose-recommendation tool: every reported
+#' DLT is treated as observed. Uses the same model, prior and diagnostics as the simulation.
 #'
 #' @export
-#' @param mat Current information matrix.
-#' @param warmup Number of burn-in samples.
-#' @param iter Number of posterior samples to obtain.
+#' @param mat Current trial data, with columns \code{dlt}, \code{dose} and \code{weight}.
+#' @param warmup Number of warmup (burn-in) iterations per chain.
+#' @param iter Total iterations per chain, including warmup.
 #' @param chains Number of chains to run.
-#' @param samp_cores Number of cores to perform sampling. Recommend to 1 if iter < 10000.
-#' @param cont Step size of the path search algorithm.
-#' @return The posterior samples of the slope and intercept.
+#' @param cores Number of cores for sampling. Recommend 1 if iter < 10000.
+#' @param cont Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.
+#' @return Posterior draws of alpha and beta on the dose-level scale, with an attribute
+#'   "diagnostics" (see \code{run_stan}).
 
 run_stan2 = function(mat, warmup, iter, chains, cores, cont) {
   mat$obs_y = mat$dlt            # live data: every reported DLT is observed

@@ -509,18 +509,32 @@ update = function(mat, cumulate, K, cycle_time, final) {
 #'
 #' @export
 #' @param mat Current information matrix.
-#' @param warmup Number of burn-in samples.
-#' @param iter Number of posterior samples to obtain.
+#' @param warmup Number of warmup (burn-in) iterations per chain.
+#' @param iter Total iterations per chain, including warmup.
 #' @param chains Number of chains to run.
 #' @param samp_cores Number of cores to perform sampling. Recommend to 1 if iter < 10000.
 #' @param cont Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.
+#' @param ref_level Reference dose level d* (default 3, the middle of 5 levels).
+#' @param dose_ratio Ratio between consecutive dose levels (default 2, doubling doses).
+#' @param prior Named vector for the bivariate normal prior on (log alpha, log beta):
+#'   mu_log_alpha, sd_log_alpha, mu_log_beta, sd_log_beta, corr. Default: prior median DLT
+#'   rate 0.25 at the reference dose, the standard weakly informative BLRM prior, with corr = 0.
 #' @return Posterior draws of alpha and beta, with an attribute "diagnostics": divergent transitions,
 #'   transitions at maximum tree depth, worst R-hat, smallest bulk and tail ESS.
 #'
 
-run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
+run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont,
+                    ref_level = 3, dose_ratio = 2,
+                    prior = c(mu_log_alpha = stats::qlogis(0.25), sd_log_alpha = 2,
+                              mu_log_beta = 0, sd_log_beta = 1, corr = 0)) {
 
-  stan_dat = list(N = nrow(mat), y = mat$obs_y, dose = mat$dose, W = mat$weight)
+  # Model: logit p = log_alpha + exp(log_beta) * log(d / d*),
+  # with doses multiplying by dose_ratio per level and d* = ref_level
+  stan_dat = list(N = nrow(mat), y = mat$obs_y, W = mat$weight,
+                  x = (mat$dose - ref_level) * log(dose_ratio),
+                  prior_mean = c(prior[["mu_log_alpha"]], prior[["mu_log_beta"]]),
+                  prior_sd   = c(prior[["sd_log_alpha"]], prior[["sd_log_beta"]]),
+                  prior_corr = prior[["corr"]])
 
   # Silence sampler output; the diagnostics are recorded below instead
   fit = suppressWarnings(
@@ -529,11 +543,15 @@ run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
                     control = list(adapt_delta = cont))
   )
 
+  # Convert to intercept and slope per dose level, the form the decision rules use:
+  # log_alpha + exp(log_beta) * (level - ref) * log(ratio)  =  alpha + beta * level  (exact)
   draws = rstan::extract(fit)
-  out = cbind(alpha = draws$alpha, beta = draws$beta)
+  beta  = exp(draws$log_beta) * log(dose_ratio)
+  alpha = draws$log_alpha - beta * ref_level
+  out = cbind(alpha = alpha, beta = beta)
 
-  # Convergence diagnostics for this fit, attached to the draws
-  arr = as.array(fit, pars = c("alpha", "beta"))          # iterations x chains x parameters
+  # Convergence diagnostics on the sampled parameters (theta = log_alpha, log_beta)
+  arr = as.array(fit, pars = "theta")                     # iterations x chains x parameters
   attr(out, "diagnostics") = c(
     divergent = rstan::get_num_divergent(fit),            # divergent transitions after warmup
     treedepth = rstan::get_num_max_treedepth(fit),        # transitions that hit the maximum tree depth
