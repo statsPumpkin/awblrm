@@ -1,0 +1,5 @@
+# Build scripts and Makevars must keep Unix line endings on every platform
+configure       text eol=lf
+configure.win   text eol=lf
+src/Makevars*   text eol=lf
+*.stan          text eol=lf
