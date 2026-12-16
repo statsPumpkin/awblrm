@@ -56,6 +56,14 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
   # Run stan to find the betas
   fit = run_stan2(mat, 500, mcmc_samples, mcmc_chains, 1, 0.95)
 
+  # Do not trust a dose recommendation from a fit that has not converged
+  d = attr(fit, "diagnostics")
+  if (d["divergent"] > 0 || d["rhat"] > 1.01 || min(d["ess_bulk"], d["ess_tail"]) < 400) {
+    warning("MCMC diagnostics flag a problem; resolve before using this recommendation (",
+            paste(names(d), signif(d, 3), sep = " = ", collapse = ", "),
+            "). Try more iterations or a higher adapt_delta.")
+  }
+
   # Determine next recommended dose depending on implemented decision rule
   decision = decision_rule(dose_levels, mat$dose, tail(mat$dose, 1), target, fit[,1], fit[,2], mode, od_control)
 
@@ -102,23 +110,8 @@ decision.dose = function(dose_levels, max_cycle, cycle_time, mode, target, od_co
 #' @return The posterior samples of the slope and intercept.
 
 run_stan2 = function(mat, warmup, iter, chains, cores, cont) {
-
-  # Save into rstan required format
-  stan_dat = list(N = length(mat$dlt), y = mat$dlt, dose = mat$dose, W = mat$weight)
-
-  sink(tempfile())
-  # Run the MCMC
-  fit = rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
-                 cores = cores, verbose = FALSE, refresh = -1, control = list(adapt_delta = cont))
-  sink(NULL)
-
-  # Extract posterior samples
-  extract_fit = rstan::extract(fit)
-  alpha = extract_fit$alpha; beta = extract_fit$beta
-
-  return(data.matrix(cbind(alpha, beta)))
-
+  mat$obs_y = mat$dlt            # live data: every reported DLT is observed
+  run_stan(mat, warmup, iter, chains, cores, cont)
 }
-
 
 
