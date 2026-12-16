@@ -32,6 +32,7 @@
 #' @param mcmc_chains Integer; Number of chains to consider during MCMC sampling. Defaults to 3.
 #' @param mcmc_samples Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 #' samples.
+#' @param min_n_mtd Minimum number of patients treated at a dose for it to be declared the MTD (default 6).
 #' @param seed Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.
 #' @return Returns a list with two sublist.
 #'
@@ -129,7 +130,8 @@
 #' @export
 
 parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-                          stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000, seed = NULL) {
+                          stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000,
+                          min_n_mtd = 6, seed = NULL) {
 
   if (cores > detectCores()) {
     cores = detectCores()
@@ -149,7 +151,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
   ptm = proc.time()
   run = foreach(i = 1:n, .packages = "AWBLRM", .errorhandling = "pass") %dorng% {
     trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples)
+          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples, min_n_mtd)
   }
   time = proc.time() - ptm
 
@@ -201,6 +203,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 #' @param mcmc_chains Integer; Number of chains to consider during MCMC sampling. Defaults to 3.
 #' @param mcmc_samples Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 #' samples.
+#' @param min_n_mtd Minimum number of patients treated at a dose for it to be declared the MTD (default 6).
 #' @return Returns a list with three information tables.
 #'
 #' The first table gives the dose allocation of the patients during the trial(number of patients treated at each dose), including the corresponding
@@ -237,7 +240,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 
 trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
                  assessment, fixed = TRUE, mode = 1, stopping = 1, least = 12, dropout, od_control,
-                 mcmc_chains = 4, mcmc_samples = 3000) {
+                 mcmc_chains = 4, mcmc_samples = 3000, min_n_mtd = 6) {
 
   # Basic initialization of parameters
   cohort = 1; index = 1 # dose index
@@ -315,24 +318,26 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
     full_tab = update(full_tab, cumulate, K, cycle_time, final = TRUE)
   }
 
-  # Final MTD on complete data; -1 means no dose selected
+  # Final MTD on complete data: the highest dose that has not been eliminated, passes EWOC
+  # (Pr(DLT rate > 0.33) <= od_control) and has at least min_n_mtd patients treated.
+  # If no dose qualifies, no MTD is declared (-1).
+  final_eval = NULL
   if (stopped_early) {
     final_MTD = -1
-  } else if (sum(full_tab$obs_y) > 0) {
+  } else {
     fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
     mcmc_diag = rbind(mcmc_diag, attr(fit, "diagnostics"))
-    last_dose = full_tab$dose[nrow(full_tab)]
-    final_MTD = decision_rule(dose, full_tab$dose, last_dose, target, fit[,1], fit[,2], mode, od_control)$next_dose
-    # Need at least 9 patients at the selected dose; otherwise fall back to the last dose given
-    if (final_MTD != -1 && sum(full_tab$dose == final_MTD) < 9) {
-      final_MTD = last_dose
-    }
-  } else {
-    final_MTD = max(full_tab$dose)   # no DLTs observed at all: highest dose given
+    od_prob = sapply(dose, function(d) mean(plogis(fit[, 1] + fit[, 2] * d) > 0.33))
+    n_treated = sapply(dose, function(d) sum(full_tab$dose == d))
+    final_eval = data.frame(dose = dose, n_treated = n_treated, od_prob = od_prob,
+                            ewoc_ok = od_prob <= od_control, enough_n = n_treated >= min_n_mtd)
+    eligible = dose[final_eval$ewoc_ok & final_eval$enough_n]
+    final_MTD = if (length(eligible) > 0) max(eligible) else -1
   }
 
   res = results(full_tab, true, final_MTD, target)
   res$data = full_tab
+  res$final_eval = final_eval     # per-dose evidence behind the final MTD, for QC
   res$mcmc = mcmc_diag
   return(res)
 }
@@ -432,7 +437,7 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
   # Time of patient entering study (tba[1] = 0, so the first patient arrives at day 0)
   time_arrival = cumsum(tba)
 
-  # Calculate observed time during clinical assessement
+  # Calculate observed time during clinical assessment
   time_as = time_arrival[size] + assessment * cycle_time
   obs_time = time_as - time_arrival
   obs_time[which(obs_time > total)] = total
