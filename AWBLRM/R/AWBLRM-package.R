@@ -14,6 +14,7 @@
 #' @importFrom doParallel registerDoParallel
 #' @importFrom parallel makeCluster stopCluster detectCores
 #' @importFrom DescTools Overlap
+#' @importFrom doRNG %dorng%
 #'
 #' @references
 #' Stan Development Team. RStan: the R interface to Stan. https://mc-stan.org

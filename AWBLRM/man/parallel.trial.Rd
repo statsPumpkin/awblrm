@@ -22,7 +22,9 @@ parallel.trial(
   dropout,
   od_control,
   mcmc_chains = 4,
-  mcmc_samples = 3000
+  mcmc_samples = 3000,
+  min_n_mtd = 6,
+  seed = NULL
 )
 }
 \arguments{
@@ -60,7 +62,7 @@ patients are enrolled and 9 patients have already been treated at the next recom
 
 \item{least}{Integer; Least amount of patients to enrolled if using the second stopping rule. Defaults to 12, directly impacts "stopping".}
 
-\item{dropout}{Boolean; TRUE if patient dropout time is assumened to follow an exponential distribution with a cumulative probability of 15% at the end
+\item{dropout}{Boolean; TRUE if patient dropout time is assumed to follow an exponential distribution with a cumulative probability of 15% at the end
 of the treatment window.}
 
 \item{od_control}{Double (0 - 1); Escalation with overdose control. Escalate to the next dose if the probability of overdosing does not exceed the
@@ -70,6 +72,10 @@ input probability. No overdose control if od_control is set to 1.}
 
 \item{mcmc_samples}{Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 samples.}
+
+\item{min_n_mtd}{Minimum number of patients treated at a dose for it to be declared the MTD (default 6).}
+
+\item{seed}{Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.}
 }
 \value{
 Returns a list with two sublist.
@@ -114,7 +120,7 @@ This function simulates a user defined number of dose-finding trials with the pr
 ################################# Example 1 ################################
 # Simple uniform 2-cycle treatment design simulation with 4 trials and 4 cores. #
 
-set.seed(1031)
+set.seed(123)
 dose1 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 n1 = 4
 cores1 = 4
@@ -143,7 +149,7 @@ fixed1, mode1, stopping1, least1, dropout1, od_control1, mcmc_chains, mcmc_sampl
 # BLRM Decision Rule
 # Early Dropout
 
-set.seed(1031)
+set.seed(123)
 dose2 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 n2 = 4
 cores2 = 4

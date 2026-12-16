@@ -1,15 +1,16 @@
 Package: AWBLRM
 Title: Bayesian Dose-finding Method with Adaptive Time-to-Event Weight
-Version: 0.0.1
+Version: 0.1.0
 Authors@R: person("statsPumpkin", email = "7322551+statsPumpkin@users.noreply.github.com",
                   role = c("aut", "cre"))
-Description: This packages implements Bo Huang's (2014) proposed adaptive time-to-event weight for bayesian dose-finding models with flexibility in setting up the design of the study.
+Description: Implements the adaptive time-to-event weight of Huang and Kuan (2014) for Bayesian logistic
+    dose-finding, with a simulation engine for operating characteristics.
 License: GPL (>=3)
 Encoding: UTF-8
-LazyData: true
 Depends: R (>= 4.1.0)
 Imports: 
     DescTools,
+    doRNG,
     doParallel,
     foreach,
     methods,
@@ -29,8 +30,11 @@ LinkingTo:
     StanHeaders (>= 2.18.0)
 SystemRequirements: GNU make
 NeedsCompilation: yes
-Suggests: knitr,
-    rmarkdown
+Suggests: 
+    knitr,
+    rmarkdown,
+    testthat (>= 3.0.0)
 VignetteBuilder: knitr
 Biarch: true
 Config/roxygen2/version: 8.1.2
+Config/testthat/edition: 3

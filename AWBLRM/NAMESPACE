@@ -10,6 +10,7 @@ import(methods)
 importFrom(DescTools,Overlap)
 importFrom(RcppParallel,RcppParallelLibs)
 importFrom(doParallel,registerDoParallel)
+importFrom(doRNG,"%dorng%")
 importFrom(foreach,
   "%dopar%",
   foreach

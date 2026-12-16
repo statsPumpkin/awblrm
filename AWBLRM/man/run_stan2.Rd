@@ -2,26 +2,28 @@
 % Please edit documentation in R/next_dose.R
 \name{run_stan2}
 \alias{run_stan2}
-\title{Bayesian Logistic Regression with Stan}
+\title{Bayesian logistic regression with Stan, for live trial data}
 \usage{
 run_stan2(mat, warmup, iter, chains, cores, cont)
 }
 \arguments{
-\item{mat}{Current information matrix.}
+\item{mat}{Current trial data, with columns \code{dlt}, \code{dose} and \code{weight}.}
 
-\item{warmup}{Number of burn-in samples.}
+\item{warmup}{Number of warmup (burn-in) iterations per chain.}
 
-\item{iter}{Number of posterior samples to obtain.}
+\item{iter}{Total iterations per chain, including warmup.}
 
 \item{chains}{Number of chains to run.}
 
-\item{cont}{Step size of the path search algorithm.}
+\item{cores}{Number of cores for sampling. Recommend 1 if iter < 10000.}
 
-\item{samp_cores}{Number of cores to perform sampling. Recommend to 1 if iter < 10000.}
+\item{cont}{Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.}
 }
 \value{
-The posterior samples of the slope and intercept.
+Posterior draws of alpha and beta on the dose-level scale, with an attribute
+  "diagnostics" (see \code{run_stan}).
 }
 \description{
-Bayesian Logistic Regression with Stan
+Wrapper around \code{run_stan} for the live dose-recommendation tool: every reported
+DLT is treated as observed. Uses the same model, prior and diagnostics as the simulation.
 }

@@ -4,23 +4,43 @@
 \alias{run_stan}
 \title{Bayesian Logistic Regression with Stan}
 \usage{
-run_stan(mat, warmup, iter, chains, samp_cores = 1, cont)
+run_stan(
+  mat,
+  warmup,
+  iter,
+  chains,
+  samp_cores = 1,
+  cont,
+  ref_level = 3,
+  dose_ratio = 2,
+  prior = c(mu_log_alpha = stats::qlogis(0.25), sd_log_alpha = 2, mu_log_beta = 0,
+    sd_log_beta = 1, corr = 0)
+)
 }
 \arguments{
 \item{mat}{Current information matrix.}
 
-\item{warmup}{Number of burn-in samples.}
+\item{warmup}{Number of warmup (burn-in) iterations per chain.}
 
-\item{iter}{Number of posterior samples to obtain.}
+\item{iter}{Total iterations per chain, including warmup.}
 
 \item{chains}{Number of chains to run.}
 
 \item{samp_cores}{Number of cores to perform sampling. Recommend to 1 if iter < 10000.}
 
-\item{cont}{Step size of the path search algorithm.}
+\item{cont}{Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.}
+
+\item{ref_level}{Reference dose level d* (default 3, the middle of 5 levels).}
+
+\item{dose_ratio}{Ratio between consecutive dose levels (default 2, doubling doses).}
+
+\item{prior}{Named vector for the bivariate normal prior on (log alpha, log beta):
+mu_log_alpha, sd_log_alpha, mu_log_beta, sd_log_beta, corr. Default: prior median DLT
+rate 0.25 at the reference dose, the standard weakly informative BLRM prior, with corr = 0.}
 }
 \value{
-The posterior samples of the slope and intercept.
+Posterior draws of alpha and beta, with an attribute "diagnostics": divergent transitions,
+  transitions at maximum tree depth, worst R-hat, smallest bulk and tail ESS.
 }
 \description{
 Bayesian Logistic Regression with Stan

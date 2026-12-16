@@ -25,13 +25,15 @@
 #' @param stopping Integer; Defined the stopping criteria. 1 = stop the trial when maximum enrollment is achieved, 2 = stop the trial if at least 12
 #' patients are enrolled and 9 patients have already been treated at the next recommended dose. Defaults to 1.
 #' @param least Integer; Least amount of patients to enrolled if using the second stopping rule. Defaults to 12, directly impacts "stopping".
-#' @param dropout Boolean; TRUE if patient dropout time is assumened to follow an exponential distribution with a cumulative probability of 15% at the end
+#' @param dropout Boolean; TRUE if patient dropout time is assumed to follow an exponential distribution with a cumulative probability of 15% at the end
 #' of the treatment window.
 #' @param od_control Double (0 - 1); Escalation with overdose control. Escalate to the next dose if the probability of overdosing does not exceed the
 #' input probability. No overdose control if od_control is set to 1.
 #' @param mcmc_chains Integer; Number of chains to consider during MCMC sampling. Defaults to 3.
 #' @param mcmc_samples Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 #' samples.
+#' @param min_n_mtd Minimum number of patients treated at a dose for it to be declared the MTD (default 6).
+#' @param seed Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.
 #' @return Returns a list with two sublist.
 #'
 #' ###########################################################################
@@ -72,7 +74,7 @@
 #' ################################# Example 1 ################################
 #' # Simple uniform 2-cycle treatment design simulation with 4 trials and 4 cores. #
 #'
-#' set.seed(1031)
+#' set.seed(123)
 #' dose1 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 #' n1 = 4
 #' cores1 = 4
@@ -101,7 +103,7 @@
 #' # BLRM Decision Rule
 #' # Early Dropout
 #'
-#' set.seed(1031)
+#' set.seed(123)
 #' dose2 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 #' n2 = 4
 #' cores2 = 4
@@ -128,7 +130,9 @@
 #' @export
 
 parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-                    stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000) {
+                          stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000,
+                          min_n_mtd = 6, seed = NULL) {
+
   if (cores > detectCores()) {
     cores = detectCores()
     warning("Input number of clusters is greater than the number of clusters on the current machine.")
@@ -139,19 +143,34 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 
   cl = makeCluster(cores)
   registerDoParallel(cl)
+  on.exit(stopCluster(cl))                  # close the workers even if something fails
+
+  # One seed -> an independent, reproducible random-number stream per trial (doRNG)
+  if (!is.null(seed)) set.seed(seed)
+
   ptm = proc.time()
-  run = foreach (i = 1:n, .packages = "AWBLRM",
-                 .errorhandling = 'remove') %dopar% {
-                   trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-                         stopping, least, dropout, od_control, mcmc_chains, mcmc_samples) }
+  run = foreach(i = 1:n, .packages = "AWBLRM", .errorhandling = "pass") %dorng% {
+    trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
+          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples, min_n_mtd)
+  }
   time = proc.time() - ptm
-  stopCluster(cl)
-  run[[n + 1]] = time[3]
 
-  result = mean_res(run, true, target)
-  result$allocation = round(result$allocation, 4); result$summary = round(result$summary, 4)
+  # Report failed trials and warn user
+  failed = vapply(run, inherits, logical(1), what = "error")
+  failures = data.frame(trial = which(failed),
+                        message = vapply(run[failed], conditionMessage, character(1)))
+  if (all(failed)) {
+    stop("All ", n, " simulated trials failed. First error: ", failures$message[1])
+  }
+  if (any(failed)) {
+    warning(sum(failed), " of ", n, " simulated trials failed; operating characteristics use the other ",
+            n - sum(failed), ". See $failures.")
+  }
 
-  return(list(result = result, all_trials = run))
+  result = mean_res(c(run[!failed], list(time[3])), true, target)
+
+  # result: formatted for reading; result_raw: unrounded numbers; failures: what went wrong, if anything
+  return(list(result = format_oc(result), result_raw = result, failures = failures, all_trials = run))
 }
 
 ##################################################################################################
@@ -184,6 +203,7 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 #' @param mcmc_chains Integer; Number of chains to consider during MCMC sampling. Defaults to 3.
 #' @param mcmc_samples Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 #' samples.
+#' @param min_n_mtd Minimum number of patients treated at a dose for it to be declared the MTD (default 6).
 #' @return Returns a list with three information tables.
 #'
 #' The first table gives the dose allocation of the patients during the trial(number of patients treated at each dose), including the corresponding
@@ -220,14 +240,18 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 
 trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
                  assessment, fixed = TRUE, mode = 1, stopping = 1, least = 12, dropout, od_control,
-                 mcmc_chains = 4, mcmc_samples = 3000) {
+                 mcmc_chains = 4, mcmc_samples = 3000, min_n_mtd = 6) {
 
   # Basic initialization of parameters
   cohort = 1; index = 1 # dose index
   dose = true[1,]; true_prob = true[2,]
 
+  stopped_early = FALSE
+  mcmc_diag = NULL
+
   # Administer the drug to the first cohort
-  new_cohort = generate(cohort, 3, dose[index], true_prob[index], K, cycle_prob, cycle_time, assessment, cumu_days = 0, dropout = dropout)
+  new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
+                        assessment, fixed = fixed,cumu_days = 0, dropout = dropout)
   full_tab = new_cohort$info; cumulate = new_cohort$cumu_days;
 
   # Deterministic dose-escalation until first DLT is witnessed.
@@ -240,14 +264,14 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
     # New cohort of patients comes into the study
     cohort = cohort + 1; index = ifelse(index == max(dose), max(dose), index + 1)
-    new_cohort = generate(cohort, 3, dose[index], true_prob[index], K, cycle_prob,
-                          cycle_time, assessment, cumu_days = cumulate, dropout = dropout)
+    new_cohort = generate(cohort, size, dose[index], true_prob[index], K, cycle_prob, cycle_time,
+                          assessment, fixed = fixed, cumu_days = cumulate, dropout = dropout)
     full_tab = rbind(full_tab, new_cohort$info)
     cumulate = new_cohort$cumu_days
 
     # Continously update previous cohorts' information as new patients are enrolled
     if (nrow(full_tab) > size) {
-      full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = FALSE)
+      full_tab = update(full_tab, cumulate, K, cycle_time, final = FALSE)
     }
   }
 
@@ -258,9 +282,7 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
       # Run MCMC to obtain posterior samples of slope and intercept of dose toxicity curve
       fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
-
-      # Current allocation of patients at each different dose level
-      allocation = table(full_tab$dose)
+      mcmc_diag = rbind(mcmc_diag, attr(fit, "diagnostics"))
 
       # Implement dose decision rule to find the next recommended dose
       curr_dose = full_tab[nrow(full_tab),]$dose;
@@ -269,90 +291,96 @@ trial = function(true, K, size, cycle_prob, cycle_time, target, samples,
 
       # Stop current trial if starting dose level is too toxic.
       if (new_dose == -1) {
-        return(list(data = full_tab, new_dose = -1))
+        stopped_early = TRUE
+        break
       }
 
       # Additional stopping rule.
       # Default: stopping = 1, the if statements below will not be visited. Stopping rule purely based on exhausting the sample size.
       # stopping = 2: Stop the trial if "max" patients are at the current dose and the next recommended dose is the same as current dose.
-      if (stopping == 2 & length(full_tab$y) >= least) {
-        if (as.numeric(allocation[new_dose]) >= 9) {
-          break
-        }
+      if (stopping == 2 & nrow(full_tab) >= least & sum(full_tab$dose == new_dose) >= 9) {
+        break
       }
 
       # Administer recommended dose to next cohort
       cohort = cohort + 1
-      new_cohort = generate(cohort, size, new_dose, true_prob[new_dose], K,
-                            cycle_prob, cycle_time, assessment, cumu_days = cumulate, dropout = dropout)
+      new_cohort = generate(cohort, size, new_dose, true_prob[new_dose], K, cycle_prob, cycle_time,
+                            assessment, fixed = fixed, cumu_days = cumulate, dropout = dropout)
       full_tab = rbind(full_tab, new_cohort$info)
       cumulate = new_cohort$cumu_days
-      full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = FALSE)
+      full_tab = update(full_tab, cumulate, K, cycle_time, final = FALSE)
 
     }
   }
 
   # Update final cohort if assessment is not at the end of cycle
   if (K != assessment) {
-    full_tab = update(full_tab, cohort, cumulate, K, cycle_time, final = TRUE)
+    full_tab = update(full_tab, cumulate, K, cycle_time, final = TRUE)
   }
 
-  if (sum(full_tab$y) > 0) {
-    fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
-    allocation = table(full_tab$dose)
-    final_MTD = decision_rule(dose, full_tab$dose, full_tab[nrow(full_tab),]$dose, target, fit[,1], fit[,2], mode, od_control)
-    if (allocation[as.numeric(final_MTD$next_dose)] < 9) {
-      final_MTD$next_dose = full_tab[nrow(full_tab), 3]
-    }
+  # Final MTD on complete data: the highest dose that has not been eliminated, passes EWOC
+  # (Pr(DLT rate > 0.33) <= od_control) and has at least min_n_mtd patients treated.
+  # If no dose qualifies, no MTD is declared (-1).
+  final_eval = NULL
+  if (stopped_early) {
+    final_MTD = -1
   } else {
-    final_MTD = max(full_tab$dose)
+    fit = run_stan(full_tab, 500, mcmc_samples, mcmc_chains, 1, 0.975)
+    mcmc_diag = rbind(mcmc_diag, attr(fit, "diagnostics"))
+    od_prob = sapply(dose, function(d) mean(plogis(fit[, 1] + fit[, 2] * d) > 0.33))
+    n_treated = sapply(dose, function(d) sum(full_tab$dose == d))
+    final_eval = data.frame(dose = dose, n_treated = n_treated, od_prob = od_prob,
+                            ewoc_ok = od_prob <= od_control, enough_n = n_treated >= min_n_mtd)
+    eligible = dose[final_eval$ewoc_ok & final_eval$enough_n]
+    final_MTD = if (length(eligible) > 0) max(eligible) else -1
   }
 
-  ### Report Results
   res = results(full_tab, true, final_MTD, target)
-
-  # Merge all results into one list
-  final_res = res
-  final_res$data = full_tab
-
-  return(final_res)
+  res$data = full_tab
+  res$final_eval = final_eval     # per-dose evidence behind the final MTD, for QC
+  res$mcmc = mcmc_diag
+  return(res)
 }
 
 ##########################################################################
 ### Report the results of the simulation
-# Parameters:
-# tab: Generated data table.
-# true: True dose probability relationship
+# Target toxicity interval used to score operating characteristics:
+# the target interval for interval-based rules (modes 3, 4), otherwise [0.16, 0.33)
+mtd_interval = function(target) {
+  if (length(target) == 2) sort(target) else c(0.16, 0.33)
+}
 
 results = function(tab, true, final_MTD, target) {
 
-  low_dose = true[1, which(true[2,] < 0.16)]
-  MTD_dose = true[1, which(true[2,] >= 0.16 & true[2,] < 0.33)]
-  high_dose = true[1, which(true[2,] > 0.33)]
+  doses = true[1,]; p_true = true[2,]
+  band = mtd_interval(target)
 
-  # Basic summary statistics of results
-  num_patients = nrow(tab)
-  num_dose = table(factor(tab$dose, levels = 1:ncol(true)))
-  prop_dose = prop.table(num_dose)
-  num_dlt_dose = table(factor(tab$dose, levels = 1:ncol(true)), tab$y)[,2]
+  # Each dose's category by its TRUE DLT rate: under [0, lower), target [lower, upper), over [upper, 1]
+  category = ifelse(p_true < band[1], "under", ifelse(p_true < band[2], "target", "over"))
+
+  # Patients and observed DLTs per dose (after complete follow-up)
+  num_dose = sapply(doses, function(d) sum(tab$dose == d))
+  num_dlt_dose = sapply(doses, function(d) sum(tab$obs_y[tab$dose == d]))
+  prop_dose = num_dose / sum(num_dose)
   prop_dlt_dose = ifelse(num_dose > 0, num_dlt_dose / num_dose, 0)
   dose_tab = rbind(num_dose, prop_dose, num_dlt_dose, prop_dlt_dose)
+  colnames(dose_tab) = doses
 
-  # Duration of trial
-  duration = tail(tab$cumu_arrival, n=1) + tail(tab$obs_time, n=1)
+  num_patients = nrow(tab)
+  total_dlt = sum(tab$obs_y)
+  prop_dlt = total_dlt / num_patients
+  duration = max(tab$cumu_arrival + tab$obs_time)   # when the last patient's follow-up ends
 
-  # Number of total DLT's
-  total_dlt = sum(tab$y); prop_dlt = total_dlt / num_patients
+  # Share of patients treated at under / target / over doses
+  prop_low = sum(prop_dose[category == "under"])
+  prop_MTD = sum(prop_dose[category == "target"])
+  prop_high = sum(prop_dose[category == "over"])
 
-  # Proportion of patients treated at different dose category(low, MTD, toxic)
-  prop_low = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% low_dose])
-  prop_MTD = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% MTD_dose])
-  prop_high = sum(prop.table(num_dose)[as.numeric(names(num_dose)) %in% high_dose])
+  # Selection outcome, judged by the TRUE DLT rate of the selected dose
+  selection = if (final_MTD == -1) "none" else category[doses == final_MTD]
 
-  final_MTD = ifelse(sum(tab$y >0), as.numeric(final_MTD$next_dose), final_MTD)
-
-  info = cbind(num_patients, total_dlt, prop_dlt, duration, prop_low, prop_MTD, prop_high, final_MTD)
-
+  info = data.frame(num_patients, total_dlt, prop_dlt, duration, prop_low, prop_MTD, prop_high,
+                    final_MTD, selection)
   return(list(table = dose_tab, info = info))
 }
 
@@ -381,9 +409,8 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
 
   cohort = rep(cohort, size)
   y = rbinom(size, 1, prob) # True y, DLT or no DLT after administering dose
-  m = sum(y) # Number of DLTs given this dose
-  cycle = ifelse(y == 1, sample(1:K, m, replace = TRUE, prob = cycle_prob), -1) # True cycle when DLT happens
-  ttt = ifelse(y == 1, sample(1:cycle_time, m, replace = TRUE), -1) # True time-to-toxicity
+  cycle = ifelse(y == 1, sample(1:K, size, replace = TRUE, prob = cycle_prob), -1) # one draw per patient, kept only for DLTs
+  ttt = ifelse(y == 1, sample(1:cycle_time, size, replace = TRUE), -1) # True time-to-toxicity
   dose = rep(x, size) # Dose level for current cohort
   total = cycle_time * K
   rate = 0.15
@@ -407,13 +434,10 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
     tba = c(0, sample((cycle_time/2):cycle_time, size-1, replace = TRUE))
   }
 
-  # Time of patient entering study
-  time_arrival = numeric(size); time_arrival[1] = 0
-  for (i in 2:size) {
-    time_arrival[i] = time_arrival[i-1] + tba[i]
-  }
+  # Time of patient entering study (tba[1] = 0, so the first patient arrives at day 0)
+  time_arrival = cumsum(tba)
 
-  # Calculate observed time during clinical assessement
+  # Calculate observed time during clinical assessment
   time_as = time_arrival[size] + assessment * cycle_time
   obs_time = time_as - time_arrival
   obs_time[which(obs_time > total)] = total
@@ -435,17 +459,15 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
   cumu_days = cumu_days + time_arrival[size] + cycle_time * assessment
 
   # Indicator if DLT has been observed at time of assessment
-  obs_DLT = (y == 1) & ((toxic_time - time_arrival) < obs_time)
+  obs_DLT = (y == 1) & ((toxic_time - time_arrival) <= obs_time)
 
   # Cycle of patient at assessment time
-  cyc_assess = ceiling(obs_time / cycle_time)
+  cyc_assess = pmax(1, ceiling(obs_time / cycle_time))
 
   # Calculate weight using the weight function
-  weight_info = find_weight(size = size, obs_DLT = obs_DLT, obs_time = obs_time, cycle_time = cycle_time,
-                       K = K, cycle = cycle, y = y, toxic_time = toxic_time, time_arrival = time_arrival,
-                       cyc_assess = cyc_assess)
+  weight_info = find_weight(obs_DLT = obs_DLT, obs_time = obs_time, cycle_time = cycle_time, K = K, cycle = cycle)
 
-  obs_y = ifelse(weight_info[,2] == 1 & y == 1, 1, 0)
+  obs_y = as.numeric(obs_DLT)
 
   # Complete information matrix
   mat = data.frame(cbind(cohort, y, dose, cycle, time_arrival, cumu_arrival, ttt, toxic_time,
@@ -459,93 +481,30 @@ generate = function(cohort, size, x, prob, K, cycle_prob, cycle_time, assessment
 
 # Function to update observed time and weight after inclusion of new cohorts
 
-update = function(mat, cohort, cumulate, K, cycle_time, final) {
+update = function(mat, cumulate, K, cycle_time, final) {
 
-  # Update all cohorts excluding the lastest one
-  if (!final) {
-    # Update observed time
-    prev = mat[which(mat$cohort != cohort),]  # Extract table of previous cohort
-    prev$obs_time = ifelse(prev$drop == 1, prev$drop_time ,cumulate - prev$cumu_arrival)
-    prev[which(prev$obs_time > (K * cycle_time)),9] = cycle_time * K
+  window = K * cycle_time
 
-    # Update cycle at assessment and corresponding weight
-    prev$cyc_assess = ceiling(prev$obs_time / cycle_time)
-    temp = rbind(prev, mat[which(mat$cohort == cohort),])
-    weight_info = find_weight(size = nrow(temp), temp$obs_y == 1, obs_time = temp$obs_time, cycle_time = cycle_time, K = K,
-                              cycle = temp$cycle, y = temp$y, toxic_time = temp$toxic_time, time_arrival = temp$time_arrival,
-                              cyc_assess = temp$cyc_assess)
-    temp$obs_y = ifelse(temp$toxic_time > temp$obs_time + temp$time_arrival, temp$obs_y, temp$y)
-    temp[,11:12] = weight_info
-
-    # Merge back together
-    new_mat = temp
-
-  # Update only the last cohort
+  # Follow-up at this point in calendar time
+  if (final) {
+    # Final analysis: everyone is followed to the end of the DLT window, or to dropout
+    # (drop_time equals the window length for patients who never drop out)
+    mat$obs_time = mat$drop_time
   } else {
-    last = mat[which(mat$cyc_assess != K),]
-    last$obs_time = last$drop_time
-    last$cyc_assess = ceiling(last$obs_time / cycle_time)
-    weight_info = find_weight(size = nrow(last), last$obs_y == 1, obs_time = last$obs_time, cycle_time = cycle_time, K = K,
-                              cycle = last$cycle, y = last$y, toxic_time = last$toxic_time, time_arrival = last$time_arrival,
-                              cyc_assess = last$cyc_assess)
-    last$obs_y = ifelse(last$toxic_time > last$obs_time + last$time_arrival, last$obs_y, last$y)
-    last[,11:12] = weight_info
-
-    # Merge back together
-    new_mat = rbind(mat[which(mat$cyc_assess == K),], last)
+    # Interim: time since arrival, capped at the window and at dropout, but only once dropout has happened
+    mat$obs_time = pmin(cumulate - mat$cumu_arrival, mat$drop_time, window)
   }
+  mat$cyc_assess = pmax(1, ceiling(mat$obs_time / cycle_time))
 
-  return(new_mat)
+  # DLTs observed by now. Update these before the weights so the Dirichlet uses them.
+  mat$obs_y = as.numeric(mat$y == 1 & (mat$toxic_time - mat$time_arrival) <= mat$obs_time)
+
+  weight_info = find_weight(obs_DLT = mat$obs_y == 1, obs_time = mat$obs_time,
+                            cycle_time = cycle_time, K = K, cycle = mat$cycle)
+  mat[, c("Gt", "weight")] = weight_info
+
+  return(mat)
 }
-
-#############################
-
-# The weight function
-
-find_weight = function(size, obs_DLT, obs_time, cycle_time, K, cycle, y, toxic_time, time_arrival, cyc_assess) {
-
-  # Linear Weight (1 if DLT==1 OR actual observation time reaches the full assessment time)
-  Gt = numeric(size)
-  for (i in 1:size) {
-    if (obs_DLT[i] || (obs_time[i] %% cycle_time == 0)) {
-      Gt[i] = 1
-    } else {
-      Gt[i] = (obs_time[i] %% cycle_time) / cycle_time
-    }
-  }
-
-  # Update cycle information
-  alpha = rep(1, K) # Prior for dirichlet distribution (assume all a's are 1)
-
-  # Update posterior distribution of P given observed cycle information
-  for (i in 1:size) {
-    if (obs_DLT[i] & cycle[i] >= 1) {
-      alpha[cycle[i]] = alpha[cycle[i]] + 1
-    }
-  }
-  p_hat = alpha / (sum(alpha))  # Posterior mean of P|Z (Updated probaility of cycle information)
-
-  # Combine P_hat and G(t) to calculate the final adaptive cycle weight of the observed data
-  weight = numeric(size)
-  for (i in 1:size) {
-
-    # Weight is equal to 1 if DLT is observed during assessment window, else the weight is calculated linearly
-    if (y[i] == 1 & toxic_time[i] < (time_arrival[i] + obs_time[i])) {
-      weight[i] = 1
-      next
-    }
-    if (cyc_assess[i] > 1) {
-      for (j in 1:(cyc_assess[i]-1)) {
-        weight[i] = weight[i] + p_hat[j]
-      }
-    }
-    weight[i] = weight[i] + p_hat[cyc_assess[i]] * Gt[i]
-  }
-  info = cbind(Gt, weight)
-
-  return(info)
-}
-
 
 ###############################################################################################
 ### Part 2: Run MCMC via rStan
@@ -555,301 +514,57 @@ find_weight = function(size, obs_DLT, obs_time, cycle_time, K, cycle, y, toxic_t
 #'
 #' @export
 #' @param mat Current information matrix.
-#' @param warmup Number of burn-in samples.
-#' @param iter Number of posterior samples to obtain.
+#' @param warmup Number of warmup (burn-in) iterations per chain.
+#' @param iter Total iterations per chain, including warmup.
 #' @param chains Number of chains to run.
 #' @param samp_cores Number of cores to perform sampling. Recommend to 1 if iter < 10000.
-#' @param cont Step size of the path search algorithm.
-#' @return The posterior samples of the slope and intercept.
+#' @param cont Target acceptance rate for NUTS (adapt_delta). Higher values give smaller steps and fewer divergences, but slower sampling.
+#' @param ref_level Reference dose level d* (default 3, the middle of 5 levels).
+#' @param dose_ratio Ratio between consecutive dose levels (default 2, doubling doses).
+#' @param prior Named vector for the bivariate normal prior on (log alpha, log beta):
+#'   mu_log_alpha, sd_log_alpha, mu_log_beta, sd_log_beta, corr. Default: prior median DLT
+#'   rate 0.25 at the reference dose, the standard weakly informative BLRM prior, with corr = 0.
+#' @return Posterior draws of alpha and beta, with an attribute "diagnostics": divergent transitions,
+#'   transitions at maximum tree depth, worst R-hat, smallest bulk and tail ESS.
 #'
 
-run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont) {
+run_stan = function(mat, warmup, iter, chains, samp_cores = 1, cont,
+                    ref_level = 3, dose_ratio = 2,
+                    prior = c(mu_log_alpha = stats::qlogis(0.25), sd_log_alpha = 2,
+                              mu_log_beta = 0, sd_log_beta = 1, corr = 0)) {
 
-  # Save into rstan required format
-  stan_dat = list(N = length(mat$y), y = mat$obs_y, dose = mat$dose, W = mat$weight)
+  # Model: logit p = log_alpha + exp(log_beta) * log(d / d*),
+  # with doses multiplying by dose_ratio per level and d* = ref_level
+  stan_dat = list(N = nrow(mat), y = mat$obs_y, W = mat$weight,
+                  x = (mat$dose - ref_level) * log(dose_ratio),
+                  prior_mean = c(prior[["mu_log_alpha"]], prior[["mu_log_beta"]]),
+                  prior_sd   = c(prior[["sd_log_alpha"]], prior[["sd_log_beta"]]),
+                  prior_corr = prior[["corr"]])
 
-  sink(tempfile())
-  # Run the MCMC
-  fit = rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
-                 cores = samp_cores, verbose = FALSE, refresh = -1, control = list(adapt_delta = cont))
-  sink(NULL)
+  # Silence sampler output; the diagnostics are recorded below instead
+  fit = suppressWarnings(
+    rstan::sampling(stanmodels$model, data = stan_dat, warmup = warmup, iter = iter, chains = chains,
+                    cores = samp_cores, refresh = 0, show_messages = FALSE,
+                    control = list(adapt_delta = cont))
+  )
 
-  # Extract posterior samples
-  extract_fit = rstan::extract(fit)
-  alpha = extract_fit$alpha; beta = extract_fit$beta
+  # Convert to intercept and slope per dose level, the form the decision rules use:
+  # log_alpha + exp(log_beta) * (level - ref) * log(ratio)  =  alpha + beta * level  (exact)
+  draws = rstan::extract(fit)
+  beta  = exp(draws$log_beta) * log(dose_ratio)
+  alpha = draws$log_alpha - beta * ref_level
+  out = cbind(alpha = alpha, beta = beta)
 
-  return(data.matrix(cbind(alpha, beta)))
-
-}
-
-###########################################################################################
-### Part 3: Decision Rule for assigning dose level for the next patient
-
-### Rule 1: Dose Level that gives the closest probability of toxicity from target toxicity.
-#
-# all_dose: Predefined doses considered for the experiment.
-# dose: Actual dose information of the patients.
-# current: Current dose level.
-# target: Target MTD probability.
-# beta: Posterior mean of the estimated coeffcient of dose-toxicity curve.
-
-rule_1 = function(all_dose, dose, current, target, alpha, beta, od_control, od_prob) {
-
-  # Add levels and indiator function
-  levels = 1:length(all_dose)
-  tested = ifelse(all_dose %in% dose, 1, 0)
-
-  # Calculate estimated toxicity probability given dose and beta
-  prob_hat = exp(beta * all_dose + alpha) / (1 + exp(beta * all_dose + alpha))
-
-  # Calculate distance between estimated and targeted probabilty
-  dist = abs(prob_hat - rep(target, length(all_dose)))
-
-  # Store info within a matrix
-  info = rbind(all_dose, levels, tested, prob_hat, dist, od_prob)
-  colnames(info) = info[1,]
-  info = info[-1,]
-
-  # Escalation / Expansion / De-escalation (no dose skipping if dose level has not been tested before)
-  safe_dose = as.matrix(info[,which(info[5,] <= od_control)]) # Apply overdose control
-  if (length(safe_dose) == 0) {
-    return(list(info = info, next_dose = current))
-  }
-
-  cand = as.numeric(safe_dose[1, which.min(safe_dose[4,])])
-  level_diff = cand - current
-  if (level_diff > 1 & info[2, which(colnames(info) == cand)] == 0) {
-    cand = as.numeric(colnames(info)[which(colnames(info) == current) + 1])
-  }
-
-  return(list(info = info, next_dose = cand))
-}
-
-############################################################################
-### Rule 2: CRM-based. Dose level computed from target closest to dose level
-
-rule_2 = function(all_dose, dose, current, target, alpha, beta, od_control, od_prob) {
-
-  # Set up info matrix, levels and tested indicator
-  levels = 1:length(unique(all_dose))
-  tested = ifelse(all_dose %in% dose, 1, 0)
-
-  # Estimate the "target" dose given the target toxicity rate and beta
-  target_dose = (log(target / (1 - target)) - alpha) / beta
-
-  # Estimate the maximum "safe" dose before crossing overdose threshold (33%)
-  safe_thres = (log(0.33 / (1 - 0.33)) - alpha) / beta
-
-  # Difference between target dose and pre-defined all_dose
-  diff = abs(target_dose - all_dose)
-
-  # Bind info together
-  info = rbind(all_dose, levels, tested, diff, od_prob)
-  colnames(info) = all_dose
-  info = info[-1,]
-
-  # Escalation / Expansion / De-escalation (no dose skipping if dose level has not been tested before)
-  safe_dose = as.matrix(info[,which(info[4,] <= od_control)]) # Apply overdose control
-  if (length(safe_dose) == 0) {
-    return(list(info = info, next_dose = current))
-  }
-
-  cand = as.numeric(safe_dose[1, which.min(safe_dose[3,])])
-  level_diff = cand - current
-  if (level_diff > 1 & info[2, which(colnames(info) == cand)] == 0) {
-    cand = as.numeric(colnames(info)[which(colnames(info) == current) + 1])
-  }
-
-  return(list(info = info, next_dose = cand))
-}
-
-###########################
-### Rule 3: Interval-based
-
-#target = c(0.2, 0.3)
-
-rule_3 = function(all_dose, dose, current, target, alpha, beta, od_control, od_prob) {
-
-  # Stop algorithm and throw error message if target is not a length-2 vector (interval)
-  if (length(target) != 2) {
-    stop("Target toxicity is not a interval. A 2-tuple with the lower and upper bound of the target interval is required.")
-  }
-
-  # Set up info matrix, levels and tested indicator
-  levels = 1:length(unique(all_dose))
-  tested = ifelse(all_dose %in% dose, 1, 0)
-  info = rbind(all_dose, levels, tested)
-  colnames(info) = all_dose
-  info = info[-1,]
-
-  # Calculate posterior interval
-  res = c()
-  for (i in 1:length(all_dose)) {
-    post_y = exp(beta * all_dose[i] + alpha) / (1 + exp(beta * all_dose[i] + alpha))
-    below = mean(post_y < min(target))
-    bingo = mean(post_y > min(target) & post_y < max(target))
-    above = mean(post_y > 0.33)
-    output = c(all_dose[i], below, bingo, above)
-    res = rbind(res, output)
-  }
-  colnames(res) = c("Dose", "Below Target", "On Target", "Above Target")
-
-  info = rbind(info, res[,3], res[,4]);
-  rownames(info) = c("levels", "tested", "target", "overdose")
-
-  # Escalation / Expansion / De-escalation (no dose skipping if dose level has not been tested before)
-  safe_dose = as.matrix(info[,which(info[4,] <= od_control)]) # Apply overdose control
-  if (length(safe_dose) == 0) {
-    return(list(info = info, next_dose = current))
-  }
-  cand = as.numeric(safe_dose[1, which.max(safe_dose[3,])])
-  level_diff = cand - current
-  if (level_diff > 1 & info[2, which(colnames(info) == cand)] == 0) {
-    cand = as.numeric(colnames(info)[which(colnames(info) == current) + 1])
-  }
-
-  return(list(info = info, post_interval = res, next_dose = cand))
-
-}
-
-##########################
-### Rule 4: Interval Ratio
-
-# Function to calculate midpoint of two points
-midpoint = function(vec) {
-  res = c()
-  for (i in 1:(length(vec)-1)) {
-    mid = (vec[i] + vec[i+1]) / 2
-    res = c(res, mid)
-  }
-  res = c(vec[1], res, vec[length(vec)])
-  return(res)
-}
-
-# Ratio Calculation
-ratio = function(midpoints, target) {
-  res = c()
-  for (i in 1:(length(midpoints) - 1)) {
-    range = Overlap(c(midpoints[i], midpoints[i+1]), target)
-    ratio = range / (midpoints[i + 1] - midpoints[i])
-    #ratio = range / (max(target) - min(target))
-    res = rbind(res, c(range, ratio))
-  }
-  colnames(res) = c("range", "ratio")
-  return (data.frame(res))
-}
-
-
-# The actual rule function
-rule_4 = function(all_dose, dose, current, target, alpha, beta, od_control, od_prob) {
-
-  # Stop algorithm and throw error message if target is not a length-2 vector (interval)
-  if (length(target) != 2) {
-    stop("Target toxicity is not a interval. A 2-tuple with the lower and upper bound of the target interval is required.")
-  }
-
-  temp_dose = c(min(all_dose) - 0.5, all_dose, max(all_dose) + 0.5)
-
-  # Set up levels and tested indicator
-  levels = 1:length(unique(all_dose))
-  tested = ifelse(all_dose %in% dose, 1, 0)
-
-  # Create info matrix
-  info = rbind(all_dose, levels, tested)
-  colnames(info) = all_dose
-  info = info[-1,]
-
-  # Calculate estimated toxicity probability given dose and beta
-  prob_hat = exp(beta * temp_dose + alpha) / (1 + exp(beta * temp_dose + alpha))
-  temp_prob = prob_hat[-c(1, length(prob_hat))]
-  info = rbind(info, temp_prob, od_prob)
-
-  # Calculate midpoint of estimated toxicity probabilities
-  intervals = midpoint(temp_prob)
-  intervals[c(1,length(intervals))] = prob_hat[c(1, length(prob_hat))]
-
-  # Decision rule for candidate dose
-  if (max(target) < min(prob_hat)) {
-    ratio_tab  = 0; safe_dose = info
-    cand = min(all_dose)
-  } else if (min(target) > max(prob_hat)) {
-    ratio_tab = 0; safe_dose = info
-    cand = max(all_dose)
-  } else {
-    ratio_tab = ratio(intervals, target)
-    index = which.max(ratio_tab$ratio)
-    safe_dose = as.matrix(info[,which(info[4,] <= od_control)]) # Apply overdose control
-    if (length(safe_dose) == 0) {
-      return(list(info = info, next_dose = current))
-    }
-    cand = ifelse(index <= ncol(safe_dose), safe_dose[1,index], current)
-  }
-
-  level_diff = cand - current
-  if (level_diff > 1 & info[2, which(colnames(info) == cand)] == 0) {
-    cand = as.numeric(colnames(info)[which(colnames(info) == current) + 1])
-  }
-  else if (level_diff < 0){
-    cand = as.numeric(colnames(info)[which(colnames(info) == current) - 1])
-  }
-
-  return(list(info = info, ratio = ratio_tab, next_dose = cand))
-}
-
-#############################################################################
-# Wrapper function for decision rule
-
-decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_control) {
-
-  # od_prob: calculates the posterior probability of the probability of toxicity falling above 33%
-  # safety_prob: calculates the posterior probability of the probability of toxicity falling above target MTD
-  safety_prob = c(); od_prob = c()
-  for (i in 1:length(all_dose)) {
-    post_y = exp(beta * all_dose[i] + alpha) / (1 + exp(beta * all_dose[i] + alpha))
-    od = mean(post_y > 0.33); od_prob = c(od_prob, od)
-    safe = mean(post_y > target); safety_prob = c(safety_prob, safe)
-  }
-
-  # If the current dose is extremely toxic, de-escalate immediately and remove any dose levels equal to or higher.
-  # In particular, if the first dose is extremely toxic, then the trial is terminated.
-
-  if (safety_prob[current] > 0.95) {
-    if (all_dose[1] == current) {
-      decision = list(dose_tab = 0, next_dose = -1)
-    } else {
-      decision = list(dose_tab = all_dose[-c(current:length(all_dose))], next_dose = current - 1)
-    }
-
-  # Special case when the only available dose level is the starting dose. This happens after applying the
-  # safety precautions in certain trial scenarios.
-  } else if (length(all_dose) == 1){
-    decision = list(dose_tab = all_dose[current], next_dose = all_dose[current])
-  } else {
-
-    # Rule 3 (Interval based BLRM)
-    if (mode == 3) {
-      decision = rule_3(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-    } else {
-
-      alpha = mean(alpha); beta = mean(beta)
-      # Rule 1
-      if (mode == 1) {
-        decision = rule_1(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-
-        # Rule 2
-      } else if (mode == 2) {
-        decision = rule_2(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-
-        # Rule 4
-      } else {
-        decision = rule_4(all_dose, dose, current, target, alpha, beta, od_control = od_control, od_prob)
-      }
-    }
-    decision$dose_tab = all_dose
-  }
-
-  decision$safety = safety_prob
-  return(decision)
+  # Convergence diagnostics on the sampled parameters (theta = log_alpha, log_beta)
+  arr = as.array(fit, pars = "theta")                     # iterations x chains x parameters
+  attr(out, "diagnostics") = c(
+    divergent = rstan::get_num_divergent(fit),            # divergent transitions after warmup
+    treedepth = rstan::get_num_max_treedepth(fit),        # transitions that hit the maximum tree depth
+    rhat      = max(apply(arr, 3, rstan::Rhat)),          # worst R-hat across parameters
+    ess_bulk  = min(apply(arr, 3, rstan::ess_bulk)),      # smallest bulk ESS
+    ess_tail  = min(apply(arr, 3, rstan::ess_tail))       # smallest tail ESS
+  )
+  return(out)
 }
 
 ###############################################################################
@@ -857,56 +572,76 @@ decision_rule = function(all_dose, dose, current, target, alpha, beta, mode, od_
 
 mean_res = function(list, true, target_prob) {
 
-  if (length(target_prob) == 2) {
-    target = true[1,which(true[2,] < max(target_prob) & true[2,] > min(target_prob))]
-  } else {
-    target = true[1,which(true[2,] < 0.33 & true[2,] > 0.2)]
+  time = list[[length(list)]]               # parallel.trial() appends the total run time last
+  trials = list[-length(list)]
+  n = length(trials)
+
+  info = do.call(rbind, lapply(trials, function(x) x$info))
+
+  # Per-dose operating characteristics, averaged over ALL trials
+  allo = Reduce(`+`, lapply(trials, function(x) x$table)) / n
+  allo["prop_dlt_dose", ] = ifelse(allo["num_dose", ] > 0, allo["num_dlt_dose", ] / allo["num_dose", ], 0)  # pooled DLT rate
+  allo = rbind(true[2, ],
+               sapply(true[1, ], function(d) mean(info$final_MTD == d)),
+               allo)
+  rownames(allo) = c("True DLT rate", "Prop Selected as MTD", "Num Patients Treated",
+                     "Prop Patients Treated", "Number of DLTs", "Prop of DLTs")
+
+  # Every trial counts in every denominator; the four selection outcomes sum to 1
+  p_sel = as.numeric(table(factor(info$selection, levels = c("target", "over", "under", "none")))) / n
+
+  summary = c(p_sel,
+              mean(info$prop_low), mean(info$prop_MTD), mean(info$prop_high),
+              mean(info$num_patients), mean(info$total_dlt), mean(info$prop_dlt), mean(info$duration),
+              n, time / n)
+  names(summary) = c("P(Select target)", "P(Select over)", "P(Select under)", "P(No selection)",
+                     "Allo under", "Allo target", "Allo over",
+                     "Patients enrolled", "Total DLTs", "Prop DLT", "Trial duration",
+                     "Trials", "Computation time per trial")
+
+  # MCMC diagnostics across every Stan fit in every trial
+  diag = do.call(rbind, lapply(trials, function(x) x$mcmc))
+  mcmc = if (is.null(diag)) NULL else c(
+    "Stan fits"                  = nrow(diag),
+    "Fits with divergences"      = mean(diag[, "divergent"] > 0),
+    "Fits hitting max treedepth" = mean(diag[, "treedepth"] > 0),
+    "Fits with R-hat > 1.01"     = mean(diag[, "rhat"] > 1.01),
+    "Fits with ESS < 400"        = mean(pmin(diag[, "ess_bulk"], diag[, "ess_tail"]) < 400),
+    "Worst R-hat"                = max(diag[, "rhat"]),
+    "Smallest ESS"               = min(diag[, c("ess_bulk", "ess_tail")])
+  )
+
+  return(list(allocation = allo, summary = summary, mcmc = mcmc))
+}
+
+# Display version of the operating characteristics: proportions as percentages,
+# everything else to 1 decimals. Returns text for reading; keep the numeric version for calculations.
+format_oc = function(oc) {
+
+  pct = function(x) sprintf("%.1f%%", 100 * x)
+  dec = function(x) sprintf("%.1f", x)
+
+  # Per-dose table
+  allo = oc$allocation
+  pct_rows = c("True DLT rate", "Prop Selected as MTD", "Prop Patients Treated", "Prop of DLTs")
+  allo_fmt = matrix(dec(allo), nrow = nrow(allo), dimnames = dimnames(allo))
+  allo_fmt[pct_rows, ] = pct(allo[pct_rows, ])
+
+  # Summary
+  s = oc$summary
+  pct_items = c("P(Select target)", "P(Select over)", "P(Select under)", "P(No selection)",
+                "Allo under", "Allo target", "Allo over", "Prop DLT")
+  s_fmt = ifelse(names(s) %in% pct_items, pct(s), dec(s))
+  s_fmt[names(s) == "Trials"] = format(s["Trials"])
+  s_fmt = matrix(s_fmt, ncol = 1, dimnames = list(names(s), "Value"))
+
+  # MCMC diagnostics
+  m = oc$mcmc
+  m_fmt = NULL
+  if (!is.null(m)) {
+    m_fmt = c(format(m["Stan fits"]), pct(m[2:5]), sprintf("%.3f", m["Worst R-hat"]), sprintf("%.0f", m["Smallest ESS"]))
+    m_fmt = noquote(matrix(m_fmt, ncol = 1, dimnames = list(names(m), "Value")))
   }
 
-  # Dummy variable to store list
-  temp = list
-
-  # Computation time of trial
-  time = temp[[length(temp)]] / (length(temp) - 1)
-
-  # Number of no selection
-  no.select = length(Filter(function(x) {length(x) == 2}, temp)) / (length(temp) - 1)
-
-  # All simulation trials that did not end pre-maturely
-  full = Filter(function(x) {length(x) == 3 | length(x) == 1}, temp)
-
-  allo = full[[1]]$table
-  for (i in 2:(length(full)-1)) {
-    allo = allo + full[[i]]$table
-  }
-
-  sum = full[[1]]$info
-  for (i in 2:(length(full)-1)) {
-    sum = sum + full[[i]]$info
-  }
-  prob_right_MTD = 0
-  prob_over_MTD = 0
-  prob_under_MTD = 0
-  for (i in 1:(length(full)-1)) {
-    if (full[[i]]$info[8] < target) {
-      prob_under_MTD = prob_under_MTD + 1
-    } else if (full[[i]]$info[8] > target) {
-      prob_over_MTD = prob_over_MTD + 1
-    } else {
-      prob_right_MTD = prob_right_MTD + 1
-    }
-  }
-  sum = cbind(sum, prob_right_MTD, prob_over_MTD, prob_under_MTD)
-  mean_allo = allo / (length(full) - 1)
-  mean_info = sum / (length(full)-1)
-  prob_true_mtd = mean_info[,9] - no.select
-  mean_info = cbind(mean_info, no.select, prob_true_mtd, time)
-  rownames(mean_info) = NULL
-  info = mean_info[,c(13, 10, 11, 12, 8, 5, 6, 7, 2, 3, 1, 4, 14)]
-  names(info) = c("P(Choose True MTD)", "P(Choose Over MTD)", "P(Choose Under MTD)", "P(No Selection)",
-                  "Mean Final Dose", "Allo Under MTD", "Allo True MTD","Allo Over MTD", "Total DLT",
-                  "Prop DLT", "Patients Enrolled" ,"Trial Duration", "Computation Time")
-  rownames(mean_allo) = c("Num Patients Treated", "Prop Patients Treated", "Number of DLTs", "Prop of DLTs")
-
-  return(list(allocation = mean_allo, summary = info))
+  return(list(allocation = noquote(allo_fmt), summary = noquote(s_fmt), mcmc = m_fmt))
 }

@@ -27,29 +27,42 @@ namespace model_model_namespace {
 using stan::model::model_base_crtp;
 using namespace stan::math;
 stan::math::profile_map profiles__;
-static constexpr std::array<const char*, 15> locations_array__ =
+static constexpr std::array<const char*, 21> locations_array__ =
   {" (found before start of program)",
-  " (in 'string', line 8, column 2 to column 21)",
-  " (in 'string', line 9, column 2 to column 13)",
-  " (in 'string', line 12, column 2 to column 22)",
-  " (in 'string', line 13, column 2 to column 23)",
-  " (in 'string', line 15, column 4 to column 63)",
-  " (in 'string', line 14, column 17 to line 16, column 3)",
-  " (in 'string', line 14, column 2 to line 16, column 3)",
+  " (in 'string', line 16, column 2 to column 18)",
+  " (in 'string', line 25, column 2 to column 28)",
+  " (in 'string', line 26, column 2 to column 27)",
+  " (in 'string', line 19, column 2 to column 46)",
+  " (in 'string', line 21, column 4 to column 72)",
+  " (in 'string', line 20, column 17 to line 22, column 3)",
+  " (in 'string', line 20, column 2 to line 22, column 3)",
   " (in 'string', line 2, column 2 to column 17)",
   " (in 'string', line 3, column 8 to column 9)",
   " (in 'string', line 3, column 2 to column 35)",
   " (in 'string', line 4, column 8 to column 9)",
-  " (in 'string', line 4, column 2 to column 21)",
+  " (in 'string', line 4, column 2 to column 18)",
   " (in 'string', line 5, column 8 to column 9)",
-  " (in 'string', line 5, column 2 to column 36)"};
+  " (in 'string', line 5, column 2 to column 36)",
+  " (in 'string', line 6, column 2 to column 23)",
+  " (in 'string', line 7, column 2 to column 30)",
+  " (in 'string', line 8, column 2 to column 37)",
+  " (in 'string', line 11, column 2 to column 57)",
+  " (in 'string', line 12, column 2 to column 59)",
+  " (in 'string', line 13, column 2 to column 36)"};
 #include <stan_meta_header.hpp>
 class model_model final : public model_base_crtp<model_model> {
 private:
   int N;
   std::vector<int> y;
-  std::vector<double> dose;
+  std::vector<double> x;
   std::vector<double> W;
+  Eigen::Matrix<double,-1,1> prior_mean_data__;
+  Eigen::Matrix<double,-1,1> prior_sd_data__;
+  double prior_corr;
+  Eigen::Matrix<double,-1,-1> prior_cov_data__;
+  Eigen::Map<Eigen::Matrix<double,-1,1>> prior_mean{nullptr, 0};
+  Eigen::Map<Eigen::Matrix<double,-1,1>> prior_sd{nullptr, 0};
+  Eigen::Map<Eigen::Matrix<double,-1,-1>> prior_cov{nullptr, 0, 0};
 public:
   ~model_model() {}
   model_model(stan::io::var_context& context__, unsigned int
@@ -70,6 +83,8 @@ public:
     // suppress unused var warning
     (void) DUMMY_VAR__;
     try {
+      int pos__ = std::numeric_limits<int>::min();
+      pos__ = 1;
       current_statement__ = 8;
       context__.validate_dims("data initialization", "N", "int",
         std::vector<size_t>{});
@@ -91,13 +106,13 @@ public:
       current_statement__ = 10;
       stan::math::check_less_or_equal(function__, "y", y, 1);
       current_statement__ = 11;
-      stan::math::validate_non_negative_index("dose", "N", N);
+      stan::math::validate_non_negative_index("x", "N", N);
       current_statement__ = 12;
-      context__.validate_dims("data initialization", "dose", "double",
+      context__.validate_dims("data initialization", "x", "double",
         std::vector<size_t>{static_cast<size_t>(N)});
-      dose = std::vector<double>(N, std::numeric_limits<double>::quiet_NaN());
+      x = std::vector<double>(N, std::numeric_limits<double>::quiet_NaN());
       current_statement__ = 12;
-      dose = context__.vals_r("dose");
+      x = context__.vals_r("x");
       current_statement__ = 13;
       stan::math::validate_non_negative_index("W", "N", N);
       current_statement__ = 14;
@@ -110,10 +125,82 @@ public:
       stan::math::check_greater_or_equal(function__, "W", W, 0);
       current_statement__ = 14;
       stan::math::check_less_or_equal(function__, "W", W, 1);
+      current_statement__ = 15;
+      context__.validate_dims("data initialization", "prior_mean", "double",
+        std::vector<size_t>{static_cast<size_t>(2)});
+      prior_mean_data__ = Eigen::Matrix<double,-1,1>::Constant(2,
+                            std::numeric_limits<double>::quiet_NaN());
+      new (&prior_mean)
+        Eigen::Map<Eigen::Matrix<double,-1,1>>(prior_mean_data__.data(), 2);
+      {
+        std::vector<local_scalar_t__> prior_mean_flat__;
+        current_statement__ = 15;
+        prior_mean_flat__ = context__.vals_r("prior_mean");
+        pos__ = 1;
+        for (int sym1__ = 1; sym1__ <= 2; ++sym1__) {
+          stan::model::assign(prior_mean, prior_mean_flat__[(pos__ - 1)],
+            "assigning variable prior_mean", stan::model::index_uni(sym1__));
+          pos__ = (pos__ + 1);
+        }
+      }
+      current_statement__ = 16;
+      context__.validate_dims("data initialization", "prior_sd", "double",
+        std::vector<size_t>{static_cast<size_t>(2)});
+      prior_sd_data__ = Eigen::Matrix<double,-1,1>::Constant(2,
+                          std::numeric_limits<double>::quiet_NaN());
+      new (&prior_sd)
+        Eigen::Map<Eigen::Matrix<double,-1,1>>(prior_sd_data__.data(), 2);
+      {
+        std::vector<local_scalar_t__> prior_sd_flat__;
+        current_statement__ = 16;
+        prior_sd_flat__ = context__.vals_r("prior_sd");
+        pos__ = 1;
+        for (int sym1__ = 1; sym1__ <= 2; ++sym1__) {
+          stan::model::assign(prior_sd, prior_sd_flat__[(pos__ - 1)],
+            "assigning variable prior_sd", stan::model::index_uni(sym1__));
+          pos__ = (pos__ + 1);
+        }
+      }
+      current_statement__ = 16;
+      stan::math::check_greater_or_equal(function__, "prior_sd", prior_sd, 0);
+      current_statement__ = 17;
+      context__.validate_dims("data initialization", "prior_corr", "double",
+        std::vector<size_t>{});
+      prior_corr = std::numeric_limits<double>::quiet_NaN();
+      current_statement__ = 17;
+      prior_corr = context__.vals_r("prior_corr")[(1 - 1)];
+      current_statement__ = 17;
+      stan::math::check_greater_or_equal(function__, "prior_corr",
+        prior_corr, -(1));
+      current_statement__ = 17;
+      stan::math::check_less_or_equal(function__, "prior_corr", prior_corr, 1);
+      current_statement__ = 18;
+      prior_cov_data__ = Eigen::Matrix<double,-1,-1>::Constant(2, 2,
+                           std::numeric_limits<double>::quiet_NaN());
+      new (&prior_cov)
+        Eigen::Map<Eigen::Matrix<double,-1,-1>>(prior_cov_data__.data(), 2,
+        2);
+      current_statement__ = 18;
+      stan::model::assign(prior_cov,
+        stan::math::diag_matrix(stan::math::square(prior_sd)),
+        "assigning variable prior_cov");
+      current_statement__ = 19;
+      stan::model::assign(prior_cov, ((prior_corr *
+        stan::model::rvalue(prior_sd, "prior_sd", stan::model::index_uni(1)))
+        *
+        stan::model::rvalue(prior_sd, "prior_sd", stan::model::index_uni(2))),
+        "assigning variable prior_cov", stan::model::index_uni(1),
+        stan::model::index_uni(2));
+      current_statement__ = 20;
+      stan::model::assign(prior_cov,
+        stan::model::rvalue(prior_cov, "prior_cov",
+          stan::model::index_uni(1), stan::model::index_uni(2)),
+        "assigning variable prior_cov", stan::model::index_uni(2),
+        stan::model::index_uni(1));
     } catch (const std::exception& e) {
       stan::lang::rethrow_located(e, locations_array__[current_statement__]);
     }
-    num_params_r__ = 1 + 1;
+    num_params_r__ = 2;
   }
   inline std::string model_name() const final {
     return "model_model";
@@ -147,18 +234,12 @@ public:
     (void) function__;
     try {
       current_statement__ = 1;
-      auto beta =
-        in__.template read_constrain_lb<local_scalar_t__, jacobian__>(0,
-          lp__);
-      current_statement__ = 2;
-      auto alpha = in__.template read<local_scalar_t__>();
+      auto theta =
+        in__.template read<Eigen::Matrix<local_scalar_t__,-1,1>>(2);
       {
-        current_statement__ = 3;
-        lp_accum__.add(stan::math::normal_lpdf<propto__>(beta,
-                         static_cast<double>(0), static_cast<double>(2)));
         current_statement__ = 4;
-        lp_accum__.add(stan::math::normal_lpdf<propto__>(alpha,
-                         static_cast<double>(0), static_cast<double>(2)));
+        lp_accum__.add(stan::math::multi_normal_lpdf<propto__>(theta,
+                         prior_mean, prior_cov));
         current_statement__ = 7;
         for (int n = 1; n <= N; ++n) {
           current_statement__ = 5;
@@ -167,8 +248,13 @@ public:
                              stan::model::index_uni(n)),
                            (stan::model::rvalue(W, "W",
                               stan::model::index_uni(n)) *
-                           stan::math::inv_logit((alpha + (beta *
-                             stan::model::rvalue(dose, "dose",
+                           stan::math::inv_logit(
+                             (stan::model::rvalue(theta, "theta",
+                                stan::model::index_uni(1)) +
+                             (stan::math::exp(
+                                stan::model::rvalue(theta, "theta",
+                                  stan::model::index_uni(2))) *
+                             stan::model::rvalue(x, "x",
                                stan::model::index_uni(n))))))));
         }
       }
@@ -203,18 +289,12 @@ public:
     (void) function__;
     try {
       current_statement__ = 1;
-      auto beta =
-        in__.template read_constrain_lb<local_scalar_t__, jacobian__>(0,
-          lp__);
-      current_statement__ = 2;
-      auto alpha = in__.template read<local_scalar_t__>();
+      auto theta =
+        in__.template read<Eigen::Matrix<local_scalar_t__,-1,1>>(2);
       {
-        current_statement__ = 3;
-        lp_accum__.add(stan::math::normal_lpdf<propto__>(beta,
-                         static_cast<double>(0), static_cast<double>(2)));
         current_statement__ = 4;
-        lp_accum__.add(stan::math::normal_lpdf<propto__>(alpha,
-                         static_cast<double>(0), static_cast<double>(2)));
+        lp_accum__.add(stan::math::multi_normal_lpdf<propto__>(theta,
+                         prior_mean, prior_cov));
         current_statement__ = 7;
         for (int n = 1; n <= N; ++n) {
           current_statement__ = 5;
@@ -223,8 +303,13 @@ public:
                              stan::model::index_uni(n)),
                            (stan::model::rvalue(W, "W",
                               stan::model::index_uni(n)) *
-                           stan::math::inv_logit((alpha + (beta *
-                             stan::model::rvalue(dose, "dose",
+                           stan::math::inv_logit(
+                             (stan::model::rvalue(theta, "theta",
+                                stan::model::index_uni(1)) +
+                             (stan::math::exp(
+                                stan::model::rvalue(theta, "theta",
+                                  stan::model::index_uni(2))) *
+                             stan::model::rvalue(x, "x",
                                stan::model::index_uni(n))))))));
         }
       }
@@ -270,13 +355,9 @@ public:
     (void) function__;
     try {
       current_statement__ = 1;
-      auto beta =
-        in__.template read_constrain_lb<local_scalar_t__, jacobian__>(0,
-          lp__);
-      current_statement__ = 2;
-      auto alpha = in__.template read<local_scalar_t__>();
-      out__.write(beta);
-      out__.write(alpha);
+      auto theta =
+        in__.template read<Eigen::Matrix<local_scalar_t__,-1,1>>(2);
+      out__.write(theta);
       if (stan::math::logical_negation(
             (stan::math::primitive_value(emit_transformed_parameters__) ||
             stan::math::primitive_value(emit_generated_quantities__)))) {
@@ -285,6 +366,16 @@ public:
       if (stan::math::logical_negation(emit_generated_quantities__)) {
         return ;
       }
+      double log_alpha = std::numeric_limits<double>::quiet_NaN();
+      current_statement__ = 2;
+      log_alpha = stan::model::rvalue(theta, "theta",
+                    stan::model::index_uni(1));
+      double log_beta = std::numeric_limits<double>::quiet_NaN();
+      current_statement__ = 3;
+      log_beta = stan::model::rvalue(theta, "theta",
+                   stan::model::index_uni(2));
+      out__.write(log_alpha);
+      out__.write(log_beta);
     } catch (const std::exception& e) {
       stan::lang::rethrow_located(e, locations_array__[current_statement__]);
     }
@@ -305,14 +396,13 @@ public:
     // suppress unused var warning
     (void) DUMMY_VAR__;
     try {
-      local_scalar_t__ beta = DUMMY_VAR__;
+      Eigen::Matrix<local_scalar_t__,-1,1> theta =
+        Eigen::Matrix<local_scalar_t__,-1,1>::Constant(2, DUMMY_VAR__);
       current_statement__ = 1;
-      beta = in__.read<local_scalar_t__>();
-      out__.write_free_lb(0, beta);
-      local_scalar_t__ alpha = DUMMY_VAR__;
-      current_statement__ = 2;
-      alpha = in__.read<local_scalar_t__>();
-      out__.write(alpha);
+      stan::model::assign(theta,
+        in__.read<Eigen::Matrix<local_scalar_t__,-1,1>>(2),
+        "assigning variable theta");
+      out__.write(theta);
     } catch (const std::exception& e) {
       stan::lang::rethrow_located(e, locations_array__[current_statement__]);
     }
@@ -331,19 +421,24 @@ public:
     (void) DUMMY_VAR__;
     try {
       current_statement__ = 1;
-      context__.validate_dims("parameter initialization", "beta", "double",
-        std::vector<size_t>{});
-      current_statement__ = 2;
-      context__.validate_dims("parameter initialization", "alpha", "double",
-        std::vector<size_t>{});
-      local_scalar_t__ beta = DUMMY_VAR__;
-      current_statement__ = 1;
-      beta = context__.vals_r("beta")[(1 - 1)];
-      out__.write_free_lb(0, beta);
-      local_scalar_t__ alpha = DUMMY_VAR__;
-      current_statement__ = 2;
-      alpha = context__.vals_r("alpha")[(1 - 1)];
-      out__.write(alpha);
+      context__.validate_dims("parameter initialization", "theta", "double",
+        std::vector<size_t>{static_cast<size_t>(2)});
+      int pos__ = std::numeric_limits<int>::min();
+      pos__ = 1;
+      Eigen::Matrix<local_scalar_t__,-1,1> theta =
+        Eigen::Matrix<local_scalar_t__,-1,1>::Constant(2, DUMMY_VAR__);
+      {
+        std::vector<local_scalar_t__> theta_flat__;
+        current_statement__ = 1;
+        theta_flat__ = context__.vals_r("theta");
+        pos__ = 1;
+        for (int sym1__ = 1; sym1__ <= 2; ++sym1__) {
+          stan::model::assign(theta, theta_flat__[(pos__ - 1)],
+            "assigning variable theta", stan::model::index_uni(sym1__));
+          pos__ = (pos__ + 1);
+        }
+      }
+      out__.write(theta);
     } catch (const std::exception& e) {
       stan::lang::rethrow_located(e, locations_array__[current_statement__]);
     }
@@ -352,42 +447,61 @@ public:
   get_param_names(std::vector<std::string>& names__, const bool
                   emit_transformed_parameters__ = true, const bool
                   emit_generated_quantities__ = true) const {
-    names__ = std::vector<std::string>{"beta", "alpha"};
+    names__ = std::vector<std::string>{"theta"};
     if (emit_transformed_parameters__) {}
-    if (emit_generated_quantities__) {}
+    if (emit_generated_quantities__) {
+      std::vector<std::string> temp{"log_alpha", "log_beta"};
+      names__.reserve(names__.size() + temp.size());
+      names__.insert(names__.end(), temp.begin(), temp.end());
+    }
   }
   inline void
   get_dims(std::vector<std::vector<size_t>>& dimss__, const bool
            emit_transformed_parameters__ = true, const bool
            emit_generated_quantities__ = true) const {
-    dimss__ = std::vector<std::vector<size_t>>{std::vector<size_t>{},
-                std::vector<size_t>{}};
+    dimss__ = std::vector<std::vector<size_t>>{std::vector<size_t>{static_cast<
+                                                                    size_t>(2)}};
     if (emit_transformed_parameters__) {}
-    if (emit_generated_quantities__) {}
+    if (emit_generated_quantities__) {
+      std::vector<std::vector<size_t>>
+        temp{std::vector<size_t>{}, std::vector<size_t>{}};
+      dimss__.reserve(dimss__.size() + temp.size());
+      dimss__.insert(dimss__.end(), temp.begin(), temp.end());
+    }
   }
   inline void
   constrained_param_names(std::vector<std::string>& param_names__, bool
                           emit_transformed_parameters__ = true, bool
                           emit_generated_quantities__ = true) const final {
-    param_names__.emplace_back(std::string() + "beta");
-    param_names__.emplace_back(std::string() + "alpha");
+    for (int sym1__ = 1; sym1__ <= 2; ++sym1__) {
+      param_names__.emplace_back(std::string() + "theta" + '.' +
+        std::to_string(sym1__));
+    }
     if (emit_transformed_parameters__) {}
-    if (emit_generated_quantities__) {}
+    if (emit_generated_quantities__) {
+      param_names__.emplace_back(std::string() + "log_alpha");
+      param_names__.emplace_back(std::string() + "log_beta");
+    }
   }
   inline void
   unconstrained_param_names(std::vector<std::string>& param_names__, bool
                             emit_transformed_parameters__ = true, bool
                             emit_generated_quantities__ = true) const final {
-    param_names__.emplace_back(std::string() + "beta");
-    param_names__.emplace_back(std::string() + "alpha");
+    for (int sym1__ = 1; sym1__ <= 2; ++sym1__) {
+      param_names__.emplace_back(std::string() + "theta" + '.' +
+        std::to_string(sym1__));
+    }
     if (emit_transformed_parameters__) {}
-    if (emit_generated_quantities__) {}
+    if (emit_generated_quantities__) {
+      param_names__.emplace_back(std::string() + "log_alpha");
+      param_names__.emplace_back(std::string() + "log_beta");
+    }
   }
   inline std::string get_constrained_sizedtypes() const {
-    return std::string("[{\"name\":\"beta\",\"type\":{\"name\":\"real\"},\"block\":\"parameters\"},{\"name\":\"alpha\",\"type\":{\"name\":\"real\"},\"block\":\"parameters\"}]");
+    return std::string("[{\"name\":\"theta\",\"type\":{\"name\":\"vector\",\"length\":" + std::to_string(2) + "},\"block\":\"parameters\"},{\"name\":\"log_alpha\",\"type\":{\"name\":\"real\"},\"block\":\"generated_quantities\"},{\"name\":\"log_beta\",\"type\":{\"name\":\"real\"},\"block\":\"generated_quantities\"}]");
   }
   inline std::string get_unconstrained_sizedtypes() const {
-    return std::string("[{\"name\":\"beta\",\"type\":{\"name\":\"real\"},\"block\":\"parameters\"},{\"name\":\"alpha\",\"type\":{\"name\":\"real\"},\"block\":\"parameters\"}]");
+    return std::string("[{\"name\":\"theta\",\"type\":{\"name\":\"vector\",\"length\":" + std::to_string(2) + "},\"block\":\"parameters\"},{\"name\":\"log_alpha\",\"type\":{\"name\":\"real\"},\"block\":\"generated_quantities\"},{\"name\":\"log_beta\",\"type\":{\"name\":\"real\"},\"block\":\"generated_quantities\"}]");
   }
   // Begin method overload boilerplate
   template <typename RNG> inline void
@@ -396,9 +510,9 @@ public:
               emit_transformed_parameters = true, const bool
               emit_generated_quantities = true, std::ostream*
               pstream = nullptr) const {
-    const size_t num_params__ = 1 + 1;
+    const size_t num_params__ = 2;
     const size_t num_transformed = emit_transformed_parameters * (0U);
-    const size_t num_gen_quantities = emit_generated_quantities * (0U);
+    const size_t num_gen_quantities = emit_generated_quantities * (1 + 1);
     const size_t num_to_write = num_params__ + num_transformed +
       num_gen_quantities;
     std::vector<int> params_i;
@@ -413,9 +527,9 @@ public:
               emit_transformed_parameters = true, bool
               emit_generated_quantities = true, std::ostream*
               pstream = nullptr) const {
-    const size_t num_params__ = 1 + 1;
+    const size_t num_params__ = 2;
     const size_t num_transformed = emit_transformed_parameters * (0U);
-    const size_t num_gen_quantities = emit_generated_quantities * (0U);
+    const size_t num_gen_quantities = emit_generated_quantities * (1 + 1);
     const size_t num_to_write = num_params__ + num_transformed +
       num_gen_quantities;
     vars = std::vector<double>(num_to_write,
