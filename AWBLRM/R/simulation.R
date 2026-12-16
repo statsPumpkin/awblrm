@@ -32,6 +32,7 @@
 #' @param mcmc_chains Integer; Number of chains to consider during MCMC sampling. Defaults to 3.
 #' @param mcmc_samples Integer; Numbers of samples from the posterior distribution of the betas. Default to 3000 with a burn-in period of 500
 #' samples.
+#' @param seed Optional random seed. With a seed, the whole run (including Stan) is reproducible, whatever the number of cores.
 #' @return Returns a list with two sublist.
 #'
 #' ###########################################################################
@@ -128,7 +129,8 @@
 #' @export
 
 parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-                    stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000) {
+                          stopping, least, dropout, od_control, mcmc_chains = 4, mcmc_samples = 3000, seed = NULL) {
+
   if (cores > detectCores()) {
     cores = detectCores()
     warning("Input number of clusters is greater than the number of clusters on the current machine.")
@@ -139,19 +141,34 @@ parallel.trial = function(true, n, cores = 1, K, size, cycle_prob, cycle_time, t
 
   cl = makeCluster(cores)
   registerDoParallel(cl)
+  on.exit(stopCluster(cl))                  # close the workers even if something fails
+
+  # One seed -> an independent, reproducible random-number stream per trial (doRNG)
+  if (!is.null(seed)) set.seed(seed)
+
   ptm = proc.time()
-  run = foreach (i = 1:n, .packages = "AWBLRM",
-                 .errorhandling = 'remove') %dopar% {
-                   trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
-                         stopping, least, dropout, od_control, mcmc_chains, mcmc_samples) }
+  run = foreach(i = 1:n, .packages = "AWBLRM", .errorhandling = "pass") %dorng% {
+    trial(true, K, size, cycle_prob, cycle_time, target, samples, assessment, fixed, mode,
+          stopping, least, dropout, od_control, mcmc_chains, mcmc_samples)
+  }
   time = proc.time() - ptm
-  stopCluster(cl)
-  run[[length(run) + 1]] = time[3]
 
-  result = mean_res(run, true, target)
+  # Report failed trials and warn user
+  failed = vapply(run, inherits, logical(1), what = "error")
+  failures = data.frame(trial = which(failed),
+                        message = vapply(run[failed], conditionMessage, character(1)))
+  if (all(failed)) {
+    stop("All ", n, " simulated trials failed. First error: ", failures$message[1])
+  }
+  if (any(failed)) {
+    warning(sum(failed), " of ", n, " simulated trials failed; operating characteristics use the other ",
+            n - sum(failed), ". See $failures.")
+  }
 
-  # result: formatted for reading; result_raw: unrounded numbers for further calculation
-  return(list(result = format_oc(result), result_raw = result, all_trials = run))
+  result = mean_res(c(run[!failed], list(time[3])), true, target)
+
+  # result: formatted for reading; result_raw: unrounded numbers; failures: what went wrong, if anything
+  return(list(result = format_oc(result), result_raw = result, failures = failures, all_trials = run))
 }
 
 ##################################################################################################
