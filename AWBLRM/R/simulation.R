@@ -73,7 +73,7 @@
 #' ################################# Example 1 ################################
 #' # Simple uniform 2-cycle treatment design simulation with 4 trials and 4 cores. #
 #'
-#' set.seed(1031)
+#' set.seed(123)
 #' dose1 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 #' n1 = 4
 #' cores1 = 4
@@ -102,7 +102,7 @@
 #' # BLRM Decision Rule
 #' # Early Dropout
 #'
-#' set.seed(1031)
+#' set.seed(123)
 #' dose2 = rbind(1:5, c(0.05, 0.1, 0.25, 0.4, 0.6))
 #' n2 = 4
 #' cores2 = 4
